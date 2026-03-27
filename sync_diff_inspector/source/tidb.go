@@ -58,6 +58,7 @@ func (a *TiDBTableAnalyzer) AnalyzeSplitter(ctx context.Context, table *common.T
 	if err == nil {
 		return bucketIter, nil
 	}
+<<<<<<< HEAD
 	log.Info("failed to build bucket iterator, fall back to use random iterator", dmlog.ZapRedact(zap.Error(err)))
 	// fall back to random splitter
 
@@ -65,8 +66,15 @@ func (a *TiDBTableAnalyzer) AnalyzeSplitter(ctx context.Context, table *common.T
 	randIter, err := splitter.NewRandomIteratorWithCheckpoint(ctx, progressID, &originTable, a.dbConn, startRange)
 	if err != nil {
 		return nil, errors.Trace(err)
+=======
+	log.Info("failed to build bucket iterator, falling back", zap.Error(err))
+	if originTable.SplitterStrategy == config.SplitterStrategyLimit {
+		log.Info("choose limit splitter", zap.String("table", progressID))
+		return splitter.NewLimitIteratorWithCheckpoint(ctx, progressID, &originTable, a.dbConn, startRange)
+>>>>>>> 88ac061483 (sync-diff-inspector: enable limit iterator with splitter-strategy configuration (#12518))
 	}
-	return randIter, nil
+	log.Info("choose random splitter", zap.String("table", progressID))
+	return splitter.NewRandomIteratorWithCheckpoint(ctx, progressID, &originTable, a.dbConn, startRange)
 }
 
 // TiDBRowsIterator is used to iterate rows in TiDB
