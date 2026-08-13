@@ -15,20 +15,24 @@ package splitter
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"sort"
-	"strconv"
+	"strings"
 	"testing"
-	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
+<<<<<<< HEAD
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/parser"
 	pmodel "github.com/pingcap/tidb/pkg/parser/model"
+=======
+	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/pingcap/tidb/pkg/parser"
+	"github.com/pingcap/tidb/pkg/parser/ast"
+	"github.com/pingcap/tidb/pkg/testkit"
+>>>>>>> cc048ec821 (sync-diff-inspector: fix bucket count interpretation (#12804))
 	"github.com/pingcap/tidb/pkg/testkit/testfailpoint"
-	ttypes "github.com/pingcap/tidb/pkg/types"
-	"github.com/pingcap/tidb/pkg/util/codec"
 	"github.com/pingcap/tiflow/sync_diff_inspector/chunk"
 	"github.com/pingcap/tiflow/sync_diff_inspector/source/common"
 	"github.com/pingcap/tiflow/sync_diff_inspector/utils"
@@ -430,6 +434,7 @@ func createFakeResultForRandomSplit(t *testing.T, mock sqlmock.Sqlmock, count in
 	mock.ExpectQuery("ORDER BY rand_value").WillReturnRows(randomRows)
 }
 
+<<<<<<< HEAD
 func TestBucketSpliter(t *testing.T) {
 	ctx := context.Background()
 	db, mock, err := sqlmock.New()
@@ -754,21 +759,14 @@ func createFakeResultForBucketSplit(mock sqlmock.Sqlmock, aRandomValues, bRandom
 	createFakeResultForRandom(mock, aRandomValues, bRandomValues)
 }
 
+=======
+>>>>>>> cc048ec821 (sync-diff-inspector: fix bucket count interpretation (#12804))
 func createFakeResultForCount(t *testing.T, count int) {
 	if count > 0 {
-		// generate fake result for get the row count of this table
 		testfailpoint.Enable(t,
 			"github.com/pingcap/tiflow/sync_diff_inspector/splitter/getRowCount",
 			fmt.Sprintf("return(%d)", count),
 		)
-	}
-}
-
-func createFakeResultForRandom(mock sqlmock.Sqlmock, aRandomValues, bRandomValues []interface{}) {
-	for i := 0; i < len(aRandomValues); i++ {
-		aRandomRows := sqlmock.NewRows([]string{"a", "b"})
-		aRandomRows.AddRow(aRandomValues[i], bRandomValues[i])
-		mock.ExpectQuery("ORDER BY rand_value").WillReturnRows(aRandomRows)
 	}
 }
 
@@ -911,6 +909,7 @@ func TestRangeInfo(t *testing.T) {
 	require.Equal(t, rangeInfo2.GetTableIndex(), 1)
 }
 
+<<<<<<< HEAD
 func TestChunkSize(t *testing.T) {
 	ctx := context.Background()
 	db, mock, err := sqlmock.New()
@@ -1029,6 +1028,8 @@ func TestBucketSpliterHint(t *testing.T) {
 	}
 }
 
+=======
+>>>>>>> cc048ec821 (sync-diff-inspector: fix bucket count interpretation (#12804))
 func TestRandomSpliterHint(t *testing.T) {
 	db, _, err := sqlmock.New()
 	require.NoError(t, err)
@@ -1083,6 +1084,7 @@ func TestRandomSpliterHint(t *testing.T) {
 	}
 }
 
+<<<<<<< HEAD
 func createFakeResultForBucketIterator(mock sqlmock.Sqlmock, indexCount int) {
 	/*
 		+---------+----------+-----------+-------+-------------+-------------+
@@ -1106,12 +1108,228 @@ func createFakeResultForBucketIterator(mock sqlmock.Sqlmock, indexCount int) {
 	mock.ExpectQuery("SELECT is_index, hist_id, bucket_id, count, lower_bound, upper_bound FROM mysql.stats_buckets WHERE table_id IN \\(\\s*SELECT tidb_table_id FROM information_schema.tables WHERE table_schema = \\? AND table_name = \\? UNION ALL SELECT tidb_partition_id FROM information_schema.partitions WHERE table_schema = \\? AND table_name = \\?\\s*\\) ORDER BY is_index, hist_id, bucket_id").
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnRows(statsRows)
+=======
+func TestBucketSpliter(t *testing.T) {
+	ctx := context.Background()
+	db, tableInfo := createAnalyzedBucketTable(t)
+>>>>>>> cc048ec821 (sync-diff-inspector: fix bucket count interpretation (#12804))
 
-	for range indexCount {
-		mock.ExpectQuery("SELECT COUNT\\(DISTINCT *").WillReturnRows(sqlmock.NewRows([]string{"SEL"}).AddRow("5"))
+	for _, chunkSize := range []int64{32, 50, 64, 127, 128, 129, 400} {
+		t.Run(fmt.Sprintf("chunk_size_%d", chunkSize), func(t *testing.T) {
+			tableDiff := &common.TableDiff{
+				Schema:    "bucket_test",
+				Table:     "test",
+				Info:      tableInfo,
+				Range:     "TRUE",
+				ChunkSize: chunkSize,
+			}
+
+			iter, err := NewBucketIterator(ctx, "", tableDiff, db)
+			require.NoError(t, err)
+			defer iter.Close()
+
+			chunkCount := requireBucketChunksCoverTable(t, ctx, db, iter, 320)
+			if chunkSize < 320 {
+				require.Greater(t, chunkCount, 1)
+			} else {
+				require.Equal(t, 1, chunkCount)
+			}
+		})
+	}
+
+	t.Run("checkpoint", func(t *testing.T) {
+		tableDiff := &common.TableDiff{
+			Schema:    "bucket_test",
+			Table:     "test",
+			Info:      tableInfo,
+			Range:     "TRUE",
+			ChunkSize: 64,
+		}
+		iter, err := NewBucketIterator(ctx, "", tableDiff, db)
+		require.NoError(t, err)
+
+		var lastChunk *chunk.Range
+		for range 3 {
+			lastChunk, err = iter.Next()
+			require.NoError(t, err)
+			require.NotNil(t, lastChunk)
+		}
+		rangeInfo := &RangeInfo{
+			ChunkRange: lastChunk,
+			IndexID:    iter.GetIndexID(),
+		}
+		for {
+			remainingChunk, err := iter.Next()
+			require.NoError(t, err)
+			if remainingChunk == nil {
+				break
+			}
+		}
+		iter.Close()
+
+		resumedIter, err := NewBucketIteratorWithCheckpoint(
+			ctx,
+			"",
+			tableDiff,
+			db,
+			rangeInfo,
+			utils.NewWorkerPool(1, "bucket-checkpoint"),
+		)
+		require.NoError(t, err)
+		defer resumedIter.Close()
+
+		nextChunk, err := resumedIter.Next()
+		require.NoError(t, err)
+		require.NotNil(t, nextChunk)
+		for i, bound := range nextChunk.Bounds {
+			require.Equal(t, lastChunk.Bounds[i].Upper, bound.Lower)
+		}
+	})
+
+	t.Run("ignored_index_column", func(t *testing.T) {
+		info, _ := utils.ResetColumns(tableInfo, []string{"a"})
+		tableDiff := &common.TableDiff{
+			Schema:    "bucket_test",
+			Table:     "test",
+			Info:      info,
+			Range:     "TRUE",
+			ChunkSize: 64,
+		}
+		_, err := NewBucketIterator(ctx, "", tableDiff, db)
+		require.Error(t, err)
+	})
+}
+
+func TestChunkSize(t *testing.T) {
+	ctx := context.Background()
+	bucketDB, tableInfo := createAnalyzedBucketTable(t)
+	tableDiff := &common.TableDiff{
+		Schema: "bucket_test",
+		Table:  "test",
+		Info:   tableInfo,
+		Range:  "TRUE",
+	}
+
+	bucketIter, err := NewBucketIterator(ctx, "", tableDiff, bucketDB)
+	require.NoError(t, err)
+	require.Equal(t, int64(50000), bucketIter.chunkSize)
+	bucketIter.Close()
+
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	// Test random splitter chunk size. When chunkNum is 1, random values are not needed.
+	createFakeResultForRandomSplit(t, mock, 1000, nil)
+	randomIter, err := NewRandomIterator(ctx, "", tableDiff, db)
+	require.NoError(t, err)
+	require.Equal(t, int64(50000), randomIter.chunkSize)
+
+	createFakeResultForRandomSplit(t, mock, 1000000000, [][]string{
+		{"1", "2", "3", "4", "5"},
+		{"a", "b", "c", "d", "e"},
+	})
+	randomIter, err = NewRandomIterator(ctx, "", tableDiff, db)
+	require.NoError(t, err)
+	require.Equal(t, int64(100000), randomIter.chunkSize)
+
+	createTableSQL := "create table `test`.`test`(`a` int, `b` varchar(10), `c` float, `d` datetime)"
+	tableInfo, err = utils.GetTableInfoBySQL(createTableSQL, parser.New())
+	require.NoError(t, err)
+
+	tableDiffNoIndex := &common.TableDiff{
+		Schema: "test",
+		Table:  "test",
+		Info:   tableInfo,
+	}
+	createFakeResultForRandomSplit(t, mock, 1000, nil)
+	randomIter, err = NewRandomIterator(ctx, "", tableDiffNoIndex, db)
+	require.NoError(t, err)
+	require.Equal(t, int64(1001), randomIter.chunkSize)
+
+	// Test limit splitter chunk size.
+	createFakeResultForCount(t, 1000)
+	mock.ExpectQuery("SELECT `a`,.*limit 50000.*").
+		WillReturnRows(sqlmock.NewRows([]string{"a", "b"}))
+	_, err = NewLimitIterator(ctx, "", tableDiff, db)
+	require.NoError(t, err)
+}
+
+func TestBucketSpliterHint(t *testing.T) {
+	ctx := context.Background()
+	store, dom := testkit.CreateMockStoreAndDomain(t)
+	tk := testkit.NewTestKit(t, store)
+	tk.MustExec("CREATE DATABASE bucket_hint_test")
+	tk.MustExec("USE bucket_hint_test")
+
+	testCases := []struct {
+		name            string
+		createTableSQL  string
+		expectedColumns []ast.CIStr
+	}{
+		{
+			name:            "primary_idx",
+			createTableSQL:  "CREATE TABLE primary_idx (a INT, b INT, c INT, PRIMARY KEY (a, b), UNIQUE KEY i1 (c))",
+			expectedColumns: []ast.CIStr{ast.NewCIStr("a"), ast.NewCIStr("b")},
+		},
+		{
+			name:            "unique_idx",
+			createTableSQL:  "CREATE TABLE unique_idx (a INT, b INT, c INT, UNIQUE KEY i1 (c))",
+			expectedColumns: []ast.CIStr{ast.NewCIStr("c")},
+		},
+		{
+			name:            "normal_idx",
+			createTableSQL:  "CREATE TABLE normal_idx (a INT, b INT, c INT, KEY i2 (b))",
+			expectedColumns: []ast.CIStr{ast.NewCIStr("b")},
+		},
+	}
+
+	for _, testCase := range testCases {
+		tk.MustExec(testCase.createTableSQL)
+		tk.MustExec(buildHintInsertSQL(testCase.name, 20))
+		tk.MustExec("ANALYZE TABLE " + testCase.name + " WITH 5 BUCKETS, 0 TOPN")
+	}
+
+	db := testkit.CreateMockDB(tk)
+	t.Cleanup(func() {
+		require.NoError(t, db.Close())
+	})
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			tbl, err := dom.InfoSchema().TableByName(
+				ctx,
+				ast.NewCIStr("bucket_hint_test"),
+				ast.NewCIStr(testCase.name),
+			)
+			require.NoError(t, err)
+
+			tableDiff := &common.TableDiff{
+				Schema:    "bucket_hint_test",
+				Table:     testCase.name,
+				Info:      tbl.Meta(),
+				ChunkSize: 1000,
+			}
+			iter, err := NewBucketIteratorWithCheckpoint(
+				ctx,
+				"",
+				tableDiff,
+				db,
+				nil,
+				utils.NewWorkerPool(1, "bucket-hint"),
+			)
+			require.NoError(t, err)
+
+			chunkRange, err := iter.Next()
+			require.NoError(t, err)
+			require.NotNil(t, chunkRange)
+			require.Equal(t, testCase.expectedColumns, chunkRange.IndexColumnNames)
+			iter.Close()
+		})
 	}
 }
 
+<<<<<<< HEAD
 func TestGetRowCount(t *testing.T) {
 	for _, tc := range []struct {
 		name, where string
@@ -1157,4 +1375,84 @@ func TestGetRowCountErrors(t *testing.T) {
 	require.Zero(t, count)
 	require.EqualError(t, err, "table `test`.`test` not found")
 	require.NoError(t, mock.ExpectationsWereMet())
+=======
+func createAnalyzedBucketTable(t *testing.T) (*sql.DB, *model.TableInfo) {
+	t.Helper()
+
+	ctx := context.Background()
+	store, dom := testkit.CreateMockStoreAndDomain(t)
+	tk := testkit.NewTestKit(t, store)
+	tk.MustExec("CREATE DATABASE bucket_test")
+	tk.MustExec("USE bucket_test")
+	tk.MustExec("CREATE TABLE test (a INT, b VARCHAR(10), PRIMARY KEY (a, b))")
+	tk.MustExec(buildBucketInsertSQL("test", 320))
+	tk.MustExec("ANALYZE TABLE test WITH 5 BUCKETS, 0 TOPN")
+
+	tbl, err := dom.InfoSchema().TableByName(
+		ctx,
+		ast.NewCIStr("bucket_test"),
+		ast.NewCIStr("test"),
+	)
+	require.NoError(t, err)
+
+	db := testkit.CreateMockDB(tk)
+	t.Cleanup(func() {
+		require.NoError(t, db.Close())
+	})
+	return db, tbl.Meta()
+}
+
+func requireBucketChunksCoverTable(
+	t *testing.T,
+	ctx context.Context,
+	db *sql.DB,
+	iter *BucketIterator,
+	expectedRows int,
+) int {
+	t.Helper()
+
+	seen := make(map[int]struct{}, expectedRows)
+	chunkCount := 0
+	for {
+		chunkRange, err := iter.Next()
+		require.NoError(t, err)
+		if chunkRange == nil {
+			break
+		}
+		chunkCount++
+
+		where, args := chunkRange.ToString("")
+		rows, err := db.QueryContext(ctx, "SELECT a FROM bucket_test.test WHERE "+where, args...)
+		require.NoError(t, err)
+		for rows.Next() {
+			var value int
+			require.NoError(t, rows.Scan(&value))
+			_, exists := seen[value]
+			require.False(t, exists, "row %d is covered by multiple chunks", value)
+			seen[value] = struct{}{}
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+	}
+
+	require.Positive(t, chunkCount)
+	require.Len(t, seen, expectedRows)
+	return chunkCount
+}
+
+func buildBucketInsertSQL(table string, rowCount int) string {
+	values := make([]string, 0, rowCount)
+	for i := range rowCount {
+		values = append(values, fmt.Sprintf("(%d, '%d')", i, i%60))
+	}
+	return fmt.Sprintf("INSERT INTO %s VALUES %s", table, strings.Join(values, ","))
+}
+
+func buildHintInsertSQL(table string, rowCount int) string {
+	values := make([]string, 0, rowCount)
+	for i := range rowCount {
+		values = append(values, fmt.Sprintf("(%d, %d, %d)", i, i%5, i))
+	}
+	return fmt.Sprintf("INSERT INTO %s VALUES %s", table, strings.Join(values, ","))
+>>>>>>> cc048ec821 (sync-diff-inspector: fix bucket count interpretation (#12804))
 }
