@@ -24,7 +24,7 @@ import (
 	"github.com/pingcap/errors"
 	"github.com/pingcap/log"
 	"github.com/pingcap/tidb/pkg/meta/model"
-	"github.com/pingcap/tidb/pkg/parser/ast"
+	pmodel "github.com/pingcap/tidb/pkg/parser/model"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/parser/types"
 	"github.com/pingcap/tidb/pkg/table/tables"
@@ -178,7 +178,7 @@ func prepareChecksumSplitFields(tableInfo *model.TableInfo) (string, error) {
 func ensureChecksumSplitOnRowID(tableInfo *model.TableInfo) {
 	if dbutil.FindColumnByName(tableInfo.Columns, "_tidb_rowid") == nil {
 		tableInfo.Columns = append(tableInfo.Columns, &model.ColumnInfo{
-			Name:      ast.NewCIStr("_tidb_rowid"),
+			Name:      pmodel.NewCIStr("_tidb_rowid"),
 			Offset:    len(tableInfo.Columns),
 			State:     model.StatePublic,
 			FieldType: *types.NewFieldType(mysql.TypeLonglong),
@@ -193,11 +193,11 @@ func ensureChecksumSplitOnRowID(tableInfo *model.TableInfo) {
 
 	tableInfo.Indices = append(tableInfo.Indices, &model.IndexInfo{
 		ID:      0,
-		Name:    ast.NewCIStr("_tidb_rowid"),
+		Name:    pmodel.NewCIStr("_tidb_rowid"),
 		State:   model.StatePublic,
 		Unique:  true,
-		Tp:      ast.IndexTypeBtree,
-		Columns: []*model.IndexColumn{{Name: ast.NewCIStr("_tidb_rowid"), Offset: len(tableInfo.Columns) - 1, Length: types.UnspecifiedLength}},
+		Tp:      pmodel.IndexTypeBtree,
+		Columns: []*model.IndexColumn{{Name: pmodel.NewCIStr("_tidb_rowid"), Offset: len(tableInfo.Columns) - 1, Length: types.UnspecifiedLength}},
 	})
 }
 
