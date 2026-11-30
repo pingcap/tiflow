@@ -22,6 +22,7 @@ import (
 	"github.com/go-mysql-org/go-mysql/replication"
 	"github.com/pingcap/tidb/pkg/util/dbutil"
 	"github.com/pingcap/tiflow/dm/config"
+	"github.com/pingcap/tiflow/dm/pkg/binlog"
 	"github.com/pingcap/tiflow/dm/pkg/binlog/event"
 	"github.com/pingcap/tiflow/dm/pkg/binlog/reader"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
@@ -224,6 +225,7 @@ func TestNeedDeriveGTIDSet(t *testing.T) {
 	}{
 		// only the binlog name and position are set.
 		{emptySet, &config.Meta{BinLogName: "mysql-bin.000004", BinLogPos: 488}, true},
+		{emptySet, &config.Meta{BinLogName: "mysql-bin|000001.000004", BinLogPos: 488}, true},
 		// the GTID set is set.
 		{gtidSet, &config.Meta{BinLogName: "mysql-bin.000004", BinLogPos: 488}, false},
 		{gtidSet, &config.Meta{}, false},
@@ -231,36 +233,69 @@ func TestNeedDeriveGTIDSet(t *testing.T) {
 		{emptySet, &config.Meta{}, false},
 		// syncer doesn't derive the GTID set for the beginning of a binlog file.
 		{emptySet, &config.Meta{BinLogName: "mysql-bin.000004", BinLogPos: 4}, false},
+		// the meta of `start-task --start-time`, which syncer doesn't use.
+		{emptySet, &config.Meta{BinLogName: binlog.FakeBinlogName}, false},
 	}
 	for _, cs := range cases {
 		require.Equal(t, cs.derive, needDeriveGTIDSet(cs.gtidSet, cs.meta), "meta %+v", cs.meta)
 	}
 }
 
-func TestDeriveGTIDSet(t *testing.T) {
+func TestDeriveGTIDSetFromStreamer(t *testing.T) {
 	const (
-		flavor     = mysql.MySQLFlavor
-		serverID   = uint32(101)
-		uuid       = "3ccc475b-2343-11e7-be21-6c0b84d59f30"
-		otherUUID  = "53ea0ed1-9bf8-11e6-8bea-64006a897c73"
-		binlogName = "mysql-bin.000004"
+		flavor         = mysql.MySQLFlavor
+		serverID       = uint32(101)
+		uuid           = "3ccc475b-2343-11e7-be21-6c0b84d59f30"
+		otherUUID      = "53ea0ed1-9bf8-11e6-8bea-64006a897c73"
+		binlogName     = "mysql-bin.000004"
+		nextBinlogName = "mysql-bin.000005"
 	)
+	genRotate := func(latestPos uint32, nextName string) *replication.BinlogEvent {
+		ev, err := event.GenRotateEvent(&replication.EventHeader{ServerID: serverID}, latestPos, []byte(nextName), 4)
+		require.NoError(t, err)
+		return ev
+	}
+	genTxn := func(latestPos uint32, latestGTID mysql.GTIDSet) *event.DDLDMLResult {
+		txn, err := event.GenDDLEvents(flavor, serverID, latestPos, latestGTID, "db", "CREATE DATABASE db", true, false, 0)
+		require.NoError(t, err)
+		return txn
+	}
 
-	// the binlog file has previous GTIDs `uuid:1-7` and two transactions `uuid:8`, `uuid:9`.
+	// the first binlog file has previous GTIDs `uuid:1-7` and two transactions `uuid:8`, `uuid:9`.
+	// The upstream sends a fake RotateEvent with the name of the file when the dump starts.
 	previousGTIDs, err := gtid.ParserGTID(flavor, uuid+":1-7")
 	require.NoError(t, err)
 	latestGTID, err := gtid.ParserGTID(flavor, uuid+":7")
 	require.NoError(t, err)
-	events, data, err := event.GenCommonFileHeader(flavor, serverID, previousGTIDs, true, 0)
+	headerEvents, data, err := event.GenCommonFileHeader(flavor, serverID, previousGTIDs, true, 0)
 	require.NoError(t, err)
-	txn1, err := event.GenDDLEvents(flavor, serverID, uint32(len(data)), latestGTID, "db", "CREATE DATABASE db", true, false, 0)
-	require.NoError(t, err)
-	events = append(events, txn1.Events...)
-	txn2, err := event.GenDDLEvents(flavor, serverID, txn1.LatestPos, txn1.LatestGTID, "db", "CREATE TABLE db.tbl (c1 INT)", true, false, 0)
-	require.NoError(t, err)
-	events = append(events, txn2.Events...)
+	txn1 := genTxn(uint32(len(data)), latestGTID)
+	txn2 := genTxn(txn1.LatestPos, txn1.LatestGTID)
+	firstFile := []*replication.BinlogEvent{genRotate(0, binlogName)}
+	firstFile = append(firstFile, headerEvents...)
+	firstFile = append(firstFile, txn1.Events...)
+	firstFile = append(firstFile, txn2.Events...)
 
-	derive := func(pos uint32, queryPurged bool, purged string) (mysql.GTIDSet, error) {
+	// then the upstream rotates to the next binlog file, which has three transactions
+	// `uuid:10`, `uuid:11` and `uuid:12`.
+	rotateEv := genRotate(txn2.LatestPos, nextBinlogName)
+	previousGTIDs, err = gtid.ParserGTID(flavor, uuid+":1-9")
+	require.NoError(t, err)
+	headerEvents, data, err = event.GenCommonFileHeader(flavor, serverID, previousGTIDs, true, 0)
+	require.NoError(t, err)
+	txn3 := genTxn(uint32(len(data)), txn2.LatestGTID)
+	txn4 := genTxn(txn3.LatestPos, txn3.LatestGTID)
+	txn5 := genTxn(txn4.LatestPos, txn4.LatestGTID)
+	// the end of the last transaction is a position which doesn't exist in the first file.
+	require.Greater(t, txn5.LatestPos, rotateEv.Header.LogPos)
+	twoFiles := append([]*replication.BinlogEvent{}, firstFile...)
+	twoFiles = append(twoFiles, rotateEv, genRotate(0, nextBinlogName))
+	twoFiles = append(twoFiles, headerEvents...)
+	twoFiles = append(twoFiles, txn3.Events...)
+	twoFiles = append(twoFiles, txn4.Events...)
+	twoFiles = append(twoFiles, txn5.Events...)
+
+	derive := func(events []*replication.BinlogEvent, pos uint32, queryPurged bool, purged string) (mysql.GTIDSet, error) {
 		t.Helper()
 		db, mock, err2 := sqlmock.New()
 		require.NoError(t, err2)
@@ -273,39 +308,43 @@ func TestDeriveGTIDSet(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		r := reader.NewMockReader()
-		go func(evs []*replication.BinlogEvent) {
-			for _, ev := range evs {
+		go func() {
+			for _, ev := range events {
 				if r.(*reader.MockReader).PushEvent(ctx, ev) != nil {
 					return
 				}
 			}
-		}(events)
+		}()
 
-		gtidSet, err2 := deriveGTIDSet(ctx, r, conn.NewBaseDBForTest(db),
+		gtidSet, err2 := deriveGTIDSetFromStreamer(ctx, r, conn.NewBaseDBForTest(db),
 			mysql.Position{Name: binlogName, Pos: pos}, 500*time.Millisecond)
 		require.NoError(t, mock.ExpectationsWereMet())
 		return gtidSet, err2
 	}
 
 	// the purged GTID set of the upstream is merged into the GTID set at the position.
-	gtidSet, err := derive(txn1.LatestPos, true, uuid+":1-7,"+otherUUID+":1-5")
+	gtidSet, err := derive(twoFiles, txn1.LatestPos, true, uuid+":1-7,"+otherUUID+":1-5")
 	require.NoError(t, err)
 	expected, err := gtid.ParserGTID(flavor, uuid+":1-8,"+otherUUID+":1-5")
 	require.NoError(t, err)
 	require.True(t, expected.Equal(gtidSet), "got %s", gtidSet)
 
-	// nothing is purged in the upstream.
-	gtidSet, err = derive(txn2.LatestPos, true, "")
+	// the position is the end of the last transaction in the file, nothing is purged in the upstream.
+	gtidSet, err = derive(twoFiles, txn2.LatestPos, true, "")
 	require.NoError(t, err)
 	expected, err = gtid.ParserGTID(flavor, uuid+":1-9")
 	require.NoError(t, err)
 	require.True(t, expected.Equal(gtidSet), "got %s", gtidSet)
 
 	// the position is not the end of a transaction.
-	_, err = derive(txn1.LatestPos-1, false, "")
+	_, err = derive(twoFiles, txn1.LatestPos-1, false, "")
 	require.ErrorContains(t, err, "invalid position")
 
-	// the position is beyond the end of the binlog.
-	_, err = derive(txn2.LatestPos+100, false, "")
+	// the position is beyond the end of the file, and is the end of a transaction in the next file.
+	_, err = derive(twoFiles, txn5.LatestPos, false, "")
+	require.ErrorContains(t, err, "beyond the end of the binlog file")
+
+	// the position is beyond the end of the file, which is the last binlog file of the upstream.
+	_, err = derive(firstFile, txn2.LatestPos+100, false, "")
 	require.ErrorContains(t, err, "no binlog event is received")
 }
