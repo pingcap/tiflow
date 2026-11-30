@@ -132,13 +132,13 @@ default: build buildsucc
 buildsucc:
 	@echo Build TiDB CDC successfully!
 
-all: dev install
+all: dev install ## Run dev (check + test) then install.
 
-dev: check test
+dev: check test ## Run all checks and tests.
 
-test: unit_test dm_unit_test engine_unit_test
+test: unit_test dm_unit_test engine_unit_test ## Run all unit tests (ticdc, dm, engine).
 
-build: cdc dm engine sync-diff-inspector
+build: cdc dm engine sync-diff-inspector ## Build all components (cdc, dm, engine, sync-diff-inspector).
 
 check-makefiles: ## Check the makefiles format. Please run this target after the changes are committed.
 check-makefiles: format-makefiles
@@ -157,21 +157,27 @@ build-cdc-with-failpoint: ## Build cdc with failpoint enabled.
 	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/cdc ./cmd/cdc/main.go
 	$(FAILPOINT_DISABLE)
 
+cdc: ## Build the cdc binary.
 cdc:
 	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/cdc ./cmd/cdc
 
+kafka_consumer: ## Build the cdc kafka consumer binary.
 kafka_consumer:
 	$(CONSUMER_GOBUILD) -ldflags '$(LDFLAGS)' -o bin/cdc_kafka_consumer ./cmd/kafka-consumer
 
+storage_consumer: ## Build the cdc storage consumer binary.
 storage_consumer:
 	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/cdc_storage_consumer ./cmd/storage-consumer/main.go
 
+pulsar_consumer: ## Build the cdc pulsar consumer binary.
 pulsar_consumer:
 	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/cdc_pulsar_consumer ./cmd/pulsar-consumer/main.go
 
+oauth2_server: ## Build the oauth2 server binary.
 oauth2_server:
 	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/oauth2-server ./cmd/oauth2-server/main.go
 
+kafka_consumer_image: ## Build the ticdc kafka-consumer Docker image.
 kafka_consumer_image:
 	@which docker || (echo "docker not found in ${PATH}"; exit 1)
 	DOCKER_BUILDKIT=1 docker build -f ./deployments/ticdc/docker/kafka-consumer.Dockerfile . -t ticdc:kafka-consumer  --platform linux/amd64
@@ -377,6 +383,7 @@ generate_mock: ## Generate mock code.
 generate_mock: tools/bin/mockgen
 	scripts/generate-mock.sh
 
+clean: ## Remove build artifacts (binaries, coverage output, tool binaries).
 clean:
 	go clean -i ./...
 	rm -rf *.out
@@ -384,6 +391,7 @@ clean:
 	rm -rf tools/bin
 	rm -rf tools/include
 
+sync-diff-inspector: ## Build the sync_diff_inspector binary.
 sync-diff-inspector:
 	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/sync_diff_inspector ./sync_diff_inspector
 
@@ -398,22 +406,27 @@ sync-diff-inspector-integration_test: failpoint-enable sync-diff-inspector failp
 	cd sync_diff_inspector && ln -sf ../bin .
 	cd sync_diff_inspector && ./tests/run.sh
 
-dm: dm-master dm-worker dmctl dm-syncer
+dm: dm-master dm-worker dmctl dm-syncer ## Build all DM (data migration) components.
 
+dm-master: ## Build the dm-master binary.
 dm-master:
 	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/dm-master ./cmd/dm-master
 
+dm-master-with-webui: ## Build dm-master with the embedded Web UI.
 dm-master-with-webui:
 	@echo "build webui first"
 	cd dm/ui && yarn --ignore-scripts && yarn build
 	$(GOBUILD) -ldflags '$(LDFLAGS)' -tags dm_webui -o bin/dm-master ./cmd/dm-master
 
+dm-worker: ## Build the dm-worker binary.
 dm-worker:
 	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/dm-worker ./cmd/dm-worker
 
+dmctl: ## Build the dmctl (DM control) binary.
 dmctl:
 	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/dmctl ./cmd/dm-ctl
 
+dm-syncer: ## Build the dm-syncer binary.
 dm-syncer:
 	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/dm-syncer ./cmd/dm-syncer
 
