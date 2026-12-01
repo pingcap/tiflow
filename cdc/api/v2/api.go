@@ -45,7 +45,7 @@ func RegisterOpenAPIV2Routes(router *gin.Engine, api OpenAPIV2) {
 
 	v2.GET("health", api.health)
 	v2.GET("status", api.serverStatus)
-	v2.POST("log", api.setLogLevel)
+	v2.POST("log", middleware.AuthenticateMiddleware(api.capture), api.setLogLevel)
 
 	ownerMiddleware := middleware.ForwardToOwnerMiddleware(api.capture)
 	authenticateMiddleware := middleware.AuthenticateMiddleware(api.capture)

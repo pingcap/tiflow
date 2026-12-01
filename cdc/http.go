@@ -19,6 +19,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/pingcap/failpoint"
+	"github.com/pingcap/tiflow/cdc/api/middleware"
 	"github.com/pingcap/tiflow/cdc/api/owner"
 	"github.com/pingcap/tiflow/cdc/api/status"
 	v1 "github.com/pingcap/tiflow/cdc/api/v1"
@@ -48,7 +49,7 @@ func RegisterRoutes(
 	status.RegisterStatusAPIRoutes(router, capture)
 
 	// Log API
-	router.POST("/admin/log", gin.WrapF(owner.HandleAdminLogLevel))
+	router.POST("/admin/log", middleware.ErrorHandleMiddleware(), middleware.AuthenticateMiddleware(capture), gin.WrapF(owner.HandleAdminLogLevel))
 	router.GET("/config", func(c *gin.Context) {
 		c.JSON(http.StatusOK, config.GetGlobalServerConfig())
 	})

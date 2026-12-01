@@ -72,7 +72,7 @@ func RegisterOpenAPIRoutes(router *gin.Engine, api OpenAPI) {
 	// common API
 	v1.GET("/status", api.ServerStatus)
 	v1.GET("/health", api.Health)
-	v1.POST("/log", SetLogLevel)
+	v1.POST("/log", middleware.AuthenticateMiddleware(api.capture), SetLogLevel)
 
 	ownerMiddleware := middleware.ForwardToOwnerMiddleware(api.capture)
 	authenticateMiddleware := middleware.AuthenticateMiddleware(api.capture)
