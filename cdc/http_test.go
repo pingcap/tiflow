@@ -22,9 +22,15 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang/mock/gomock"
 	"github.com/pingcap/failpoint"
+	"github.com/pingcap/log"
 	"github.com/pingcap/tiflow/cdc/capture"
+	mock_capture "github.com/pingcap/tiflow/cdc/capture/mock"
+	"github.com/pingcap/tiflow/pkg/config"
+	"github.com/pingcap/tiflow/pkg/upstream"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zapcore"
 )
 
 type testCase struct {
@@ -58,6 +64,73 @@ func TestPProfPath(t *testing.T) {
 		req, _ := http.NewRequestWithContext(context.Background(), api.method, api.url, nil)
 		router.ServeHTTP(w, req)
 		require.Equal(t, 200, w.Code, api.String())
+	}
+}
+
+func TestLogLevelAuthentication(t *testing.T) {
+	originalConfig := config.GetGlobalServerConfig()
+	originalLevel := log.GetLevel()
+	t.Cleanup(func() {
+		config.StoreGlobalServerConfig(originalConfig)
+		log.SetLevel(originalLevel)
+	})
+
+	routes := []struct {
+		path string
+		body string
+	}{
+		{"/admin/log", `"debug"`},
+		{"/api/v1/log", `{"log_level":"debug"}`},
+		{"/api/v2/log", `{"log_level":"debug"}`},
+	}
+	cases := []struct {
+		name         string
+		authRequired bool
+		username     string
+		upstreamDown bool
+		status       int
+	}{
+		{name: "authentication disabled", status: http.StatusOK},
+		{name: "missing credentials", authRequired: true, status: http.StatusUnauthorized},
+		{name: "disallowed user", authRequired: true, username: "other", status: http.StatusUnauthorized},
+		{name: "upstream unavailable", authRequired: true, upstreamDown: true, status: http.StatusInternalServerError},
+	}
+	for _, route := range routes {
+		for _, tc := range cases {
+			t.Run(route.path+"/"+tc.name, func(t *testing.T) {
+				cfg := originalConfig.Clone()
+				cfg.Security.ClientUserRequired = tc.authRequired
+				cfg.Security.ClientAllowedUser = []string{"ticdc"}
+				config.StoreGlobalServerConfig(cfg)
+				log.SetLevel(zapcore.InfoLevel)
+
+				cp := mock_capture.NewMockCapture(gomock.NewController(t))
+				cp.EXPECT().IsReady().Return(true).AnyTimes()
+				if tc.authRequired {
+					manager := upstream.NewManager4Test(nil)
+					if tc.upstreamDown {
+						manager = upstream.NewManager(context.Background(), upstream.CaptureTopologyCfg{})
+						t.Cleanup(manager.Close)
+					}
+					cp.EXPECT().GetUpstreamManager().Return(manager, nil)
+				}
+				router := gin.New()
+				RegisterRoutes(router, cp, nil)
+				req := httptest.NewRequest(http.MethodPost, route.path, bytes.NewBufferString(route.body))
+				if tc.username != "" {
+					req.SetBasicAuth(tc.username, "test-password")
+				}
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, req)
+
+				require.Equal(t, tc.status, w.Code, w.Body.String())
+				if tc.status == http.StatusOK {
+					require.Equal(t, zapcore.DebugLevel, log.GetLevel())
+				} else {
+					require.Equal(t, zapcore.InfoLevel, log.GetLevel())
+				}
+			})
+		}
 	}
 }
 
