@@ -90,6 +90,33 @@ func TestRedactEtcdValueOtherMetadata(t *testing.T) {
 	}
 }
 
+func TestRedactEtcdValueCaptureAddress(t *testing.T) {
+	t.Parallel()
+	key := []byte(etcd.GetEtcdKeyCaptureInfo("default", "capture"))
+	for _, tc := range []struct {
+		address, want string
+	}{
+		{"host:8300", "host:8300"},
+		{"[::1]:8300", "[::1]:8300"},
+		{"user:capture-secret@host:8300", RedactedEtcdValue + "@host:8300"},
+		{"user:capture-secret@[::1]:8300", RedactedEtcdValue + "@[::1]:8300"},
+		{"user:capture-secret@extra@host:8300", RedactedEtcdValue + "@host:8300"},
+	} {
+		t.Run(tc.address, func(t *testing.T) {
+			original := model.CaptureInfo{ID: "capture", AdvertiseAddr: tc.address}
+			raw, err := json.Marshal(original)
+			require.NoError(t, err)
+			redacted := RedactEtcdValue(key, raw)
+			require.NotContains(t, redacted, "capture-secret")
+			var info model.CaptureInfo
+			require.NoError(t, json.Unmarshal([]byte(redacted), &info))
+			require.Equal(t, original.ID, info.ID)
+			require.Equal(t, tc.want, info.AdvertiseAddr)
+			require.Equal(t, tc.address, original.AdvertiseAddr)
+		})
+	}
+}
+
 func TestIsHTTPBadRequestError(t *testing.T) {
 	t.Parallel()
 	err := cerror.ErrAPIInvalidParam.GenWithStack("aa")

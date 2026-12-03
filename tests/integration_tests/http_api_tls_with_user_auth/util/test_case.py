@@ -350,15 +350,24 @@ def get_status():
 
 
 def set_log_level():
-    url = BASE_URL0 + "/log"
-    data = json.dumps({"log_level": "debug"})
     headers = {"Content-Type": "application/json"}
-    resp = rq.post(url, auth=Auth, data=data, headers=headers, cert=CERT, verify=VERIFY)
-    assert resp.status_code == rq.codes.ok
+    for base_url in ["https://127.0.0.1:8300", "https://127.0.0.1:8301"]:
+        for path in ["/admin/log", "/api/v1/log", "/api/v2/log"]:
+            url = base_url + path
+            data = json.dumps("debug" if path == "/admin/log" else {"log_level": "debug"})
+            for auth in [None, ("other", "test-password"), ("ticdc", "wrong-password")]:
+                resp = rq.post(url, auth=auth, data=data, headers=headers,
+                               cert=CERT, verify=VERIFY)
+                assert resp.status_code == rq.codes.unauthorized, (url, resp.status_code)
 
-    data = json.dumps({"log_level": "info"})
-    resp = rq.post(url, auth=Auth, data=data, headers=headers, cert=CERT, verify=VERIFY)
-    assert resp.status_code == rq.codes.ok
+            resp = rq.post(url, auth=Auth, data=data, headers=headers,
+                           cert=CERT, verify=VERIFY)
+            assert resp.status_code == rq.codes.ok, (url, resp.status_code)
+
+            data = json.dumps("info" if path == "/admin/log" else {"log_level": "info"})
+            resp = rq.post(url, auth=Auth, data=data, headers=headers,
+                           cert=CERT, verify=VERIFY)
+            assert resp.status_code == rq.codes.ok, (url, resp.status_code)
 
     print("pass test: set log level")
 

@@ -504,10 +504,12 @@ func (info *ChangeFeedInfo) fixMySQLSinkProtocol() {
 	protocolStr := query.Get(config.ProtocolKey)
 	if protocolStr != "" || info.Config.Sink.Protocol != nil {
 		maskedSinkURI, _ := util.MaskSinkURI(info.SinkURI)
+		maskedSinkConfig := info.Config.Clone().Sink
+		maskedSinkConfig.MaskSensitiveData()
 		log.Warn("sink URI or sink config contains protocol, but scheme is not mq",
 			zap.String("sinkURI", maskedSinkURI),
 			zap.String("protocol", protocolStr),
-			zap.Any("sinkConfig", info.Config.Sink))
+			zap.Any("sinkConfig", maskedSinkConfig))
 		// always set protocol of mysql sink to ""
 		query.Del(config.ProtocolKey)
 		info.updateSinkURIAndConfigProtocol(uri, "", query)
@@ -576,8 +578,9 @@ func (info *ChangeFeedInfo) fixScheduler(inheritV66 bool) {
 
 // ChangeFeedStatusForAPI uses to transfer the status of changefeed for API.
 type ChangeFeedStatusForAPI struct {
-	ResolvedTs   uint64 `json:"resolved-ts"`
-	CheckpointTs uint64 `json:"checkpoint-ts"`
+	ResolvedTs        uint64 `json:"resolved-ts"`
+	CheckpointTs      uint64 `json:"checkpoint-ts"`
+	MinTableBarrierTs uint64 `json:"-"`
 }
 
 // ChangeFeedSyncedStatusForAPI uses to transfer the synced status of changefeed for API.

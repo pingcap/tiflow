@@ -110,6 +110,10 @@ func RedactEtcdValue(key, value []byte) string {
 		return RedactedEtcdValue
 	}
 	switch metadata := data.(type) {
+	case *model.CaptureInfo:
+		if at := strings.LastIndexByte(metadata.AdvertiseAddr, '@'); at >= 0 {
+			metadata.AdvertiseAddr = RedactedEtcdValue + metadata.AdvertiseAddr[at:]
+		}
 	case *model.ChangeFeedInfo:
 		metadata.SinkURI = util.MaskSensitiveDataInURI(metadata.SinkURI)
 		if metadata.Config != nil {

@@ -49,8 +49,8 @@ func RegisterRoutes(
 	status.RegisterStatusAPIRoutes(router, capture)
 
 	// Log API
-	router.POST("/admin/log", middleware.AuthenticateMiddleware(capture), gin.WrapF(owner.HandleAdminLogLevel))
-	router.GET("/config", middleware.AuthenticateMiddleware(capture), func(c *gin.Context) {
+	router.POST("/admin/log", middleware.ErrorHandleMiddleware(), middleware.AuthenticateMiddleware(capture), gin.WrapF(owner.HandleAdminLogLevel))
+	router.GET("/config", middleware.ErrorHandleMiddleware(), middleware.AuthenticateMiddleware(capture), func(c *gin.Context) {
 		c.JSON(http.StatusOK, redactServerConfig(config.GetGlobalServerConfig()))
 	})
 
