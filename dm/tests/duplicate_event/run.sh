@@ -70,7 +70,7 @@ function run_with_prepared_source_config() {
 	check_sync_diff $WORK_DIR $cur/conf/diff_relay_config.toml
 
 	# check relay log binlog file size is the same as master size
-	run_sql_source2 "show master status;"
+	mysql_binlog status "$MYSQL_HOST2" "$MYSQL_PORT2" "$MYSQL_PASSWORD2" --vertical >"$TEST_DIR/sql_res.$TEST_NAME.txt"
 	binlog_file=$(grep "File" $TEST_DIR/sql_res.$TEST_NAME.txt | awk -F: '{print $2}' | xargs)
 	binlog_pos=$(grep "Position" $TEST_DIR/sql_res.$TEST_NAME.txt | awk -F: '{print $2}' | xargs)
 	server_uuid=$(tail -n 1 $WORK_DIR/worker2/relay-dir/server-uuid.index)

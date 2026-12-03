@@ -50,7 +50,7 @@
 
     > If want to run one integration test case only, just pass the CASE parameter, such as `make integration_test CASE=sharding`.
 
-    > There exists some environment variables that you can set by yourself, including `RESET_MASTER`,`ONLINE_DDL_ENABLE`. If `RESET_MASTER` is not set or set to true, `RESET MASTER` will be executed at upstream MySQL before each case.
+    > There exists some environment variables that you can set by yourself, including `RESET_MASTER`,`ONLINE_DDL_ENABLE`. If `RESET_MASTER` is not set or set to true, `RESET MASTER` (or `RESET BINARY LOGS AND GTIDS` on MySQL 8.4+) will be executed at each upstream before each case. The `mysql_binlog` helper selects the statement using that server's version; MariaDB keeps the legacy statement.
 
     > The online DDL test using pt-osc doesn't work if the upstream MySQL has different connect port and bind port (often caused by port forwarding via NAT). In this case, you must specify the real IP and port of MySQL. Otherwise you can skip online DDL test by `export ONLINE_DDL_ENABLE=false`.
 
