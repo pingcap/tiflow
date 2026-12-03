@@ -17,8 +17,8 @@ import (
 	"sync"
 
 	"github.com/pingcap/errors"
-	"github.com/pingcap/tiflow/engine/pkg/containers"
 	"github.com/pingcap/tiflow/pkg/causality"
+	"github.com/pingcap/tiflow/pkg/container/queue"
 )
 
 type txnForTest struct {
@@ -43,7 +43,7 @@ type txnWithUnlock struct {
 }
 
 type workerForTest struct {
-	txnQueue *containers.SliceQueue[txnWithUnlock]
+	txnQueue *queue.SliceQueue[txnWithUnlock]
 	wg       sync.WaitGroup
 	closeCh  chan struct{}
 	execFunc func(*txnForTest) error
@@ -51,7 +51,7 @@ type workerForTest struct {
 
 func newWorkerForTest(txnCh <-chan causality.TxnWithNotifier[*txnForTest]) *workerForTest {
 	ret := &workerForTest{
-		txnQueue: containers.NewSliceQueue[txnWithUnlock](),
+		txnQueue: queue.NewSliceQueue[txnWithUnlock](),
 		closeCh:  make(chan struct{}),
 	}
 

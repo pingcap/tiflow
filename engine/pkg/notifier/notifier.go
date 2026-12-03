@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pingcap/tiflow/engine/pkg/containers"
+	"github.com/pingcap/tiflow/pkg/container/queue"
 	"github.com/pingcap/tiflow/pkg/errors"
 	"go.uber.org/atomic"
 )
@@ -33,7 +33,7 @@ type Notifier[T any] struct {
 	nextID    atomic.Int64
 
 	// queue is unbounded.
-	queue *containers.SliceQueue[T]
+	queue *queue.SliceQueue[T]
 
 	closed        atomic.Bool
 	closeCh       chan struct{}
@@ -78,7 +78,7 @@ func (r *Receiver[T]) Close() {
 func NewNotifier[T any]() *Notifier[T] {
 	ret := &Notifier[T]{
 		receivers:     sync.Map{},
-		queue:         containers.NewSliceQueue[T](),
+		queue:         queue.NewSliceQueue[T](),
 		closeCh:       make(chan struct{}),
 		synchronizeCh: make(chan struct{}),
 	}
