@@ -18,7 +18,7 @@ import (
 	"time"
 
 	cpu "github.com/pingcap/tidb/pkg/util"
-	"github.com/pingcap/tiflow/engine/pkg/promutil"
+	"github.com/pingcap/tiflow/pkg/promutil"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

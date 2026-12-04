@@ -21,8 +21,7 @@ import (
 
 // WrappingFactory uses inner Factory to create metrics and attaches some information
 // to the metrics it created.
-// The usage is dataflow engine can wrap prefix and labels for DM, and DM can wrap
-// labels for dumpling/lightning.
+// For example, DM can wrap labels for dumpling and lightning.
 type WrappingFactory struct {
 	inner       Factory
 	prefix      string
