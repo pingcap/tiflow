@@ -282,7 +282,7 @@ def move_table():
 
 def resign_owner():
     url = BASE_URL1 + "/owner/resign"
-    resp = rq.post(url, cert=CERT, verify=VERIFY)
+    resp = rq.post(url, auth=Auth, cert=CERT, verify=VERIFY)
     assert resp.status_code == rq.codes.accepted
 
     print("pass test: resign owner")

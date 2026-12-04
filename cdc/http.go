@@ -50,8 +50,8 @@ func RegisterRoutes(
 
 	// Log API
 	router.POST("/admin/log", middleware.ErrorHandleMiddleware(), middleware.AuthenticateMiddleware(capture), gin.WrapF(owner.HandleAdminLogLevel))
-	router.GET("/config", func(c *gin.Context) {
-		c.JSON(http.StatusOK, config.GetGlobalServerConfig())
+	router.GET("/config", middleware.ErrorHandleMiddleware(), middleware.AuthenticateMiddleware(capture), func(c *gin.Context) {
+		c.JSON(http.StatusOK, redactServerConfig(config.GetGlobalServerConfig()))
 	})
 
 	// pprof debug API
@@ -73,4 +73,18 @@ func RegisterRoutes(
 	// Promtheus metrics API
 	prometheus.DefaultGatherer = registry
 	router.Any("/metrics", gin.WrapH(promhttp.Handler()))
+}
+
+func redactServerConfig(cfg *config.ServerConfig) *config.ServerConfig {
+	redacted := cfg.Clone()
+	redacted.Addr = ""
+	redacted.AdvertiseAddr = ""
+	redacted.LogFile = ""
+	redacted.Log = nil
+	redacted.DataDir = ""
+	redacted.Sorter = nil
+	redacted.Security = nil
+	redacted.Debug = nil
+	redacted.ClusterID = ""
+	return redacted
 }
