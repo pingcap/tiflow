@@ -27,6 +27,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestHandleOwnerJobRejectsInvalidType(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []model.AdminJobType{model.AdminNone, model.AdminFinish, -1, 5, 100} {
+		t.Run(typ.String(), func(t *testing.T) {
+			// No capture is needed: validation must happen before accessing the owner.
+			err := HandleOwnerJob(context.Background(), nil, model.AdminJob{
+				CfID: model.DefaultChangeFeedID("test-changefeed"),
+				Type: typ,
+			})
+			require.True(t, cerror.ErrAPIInvalidParam.Equal(err), "%v", err)
+		})
+	}
+}
+
 func TestRedactEtcdValuePreservesChangefeedConfiguration(t *testing.T) {
 	t.Parallel()
 	key := []byte("/tidb/cdc/default/default/changefeed/info/test")
