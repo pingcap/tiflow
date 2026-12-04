@@ -189,6 +189,13 @@ func queryRowChecksumAux(
 	query += whereClause
 
 	err = conn.QueryRowContext(ctx, query).Scan(&result)
+	if mysqlErr, ok := errors.Cause(err).(*mysql.MySQLError); ok &&
+		mysqlErr.Number == 1235 && strings.Contains(mysqlErr.Message, "tidb_row_checksum") {
+		// A cold snapshot schema can fall back from fast point planning while
+		// loading masking policies. That first attempt loads the metadata but
+		// rejects tidb_row_checksum; retry once against the same snapshot.
+		err = conn.QueryRowContext(ctx, query).Scan(&result)
+	}
 	if err != nil {
 		log.Panic("scan row failed",
 			zap.String("query", query),
