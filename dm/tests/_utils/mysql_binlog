@@ -1,0 +1,46 @@
+#!/bin/bash
+# Run binlog administration SQL on an isolated integration-test upstream.
+# Usage: mysql_binlog <reset|status> <host> <port> <password> [mysql output options]
+
+set -euo pipefail
+
+if [[ $# -lt 4 ]]; then
+	echo "usage: mysql_binlog <reset|status> <host> <port> <password> [mysql output options]" >&2
+	exit 2
+fi
+operation=$1
+host=$2
+port=$3
+export MYSQL_PWD=$4
+shift 4
+
+case "$operation" in
+reset) sql="RESET MASTER" ;;
+status) sql="SHOW MASTER STATUS" ;;
+*)
+	echo "unsupported binlog operation: $operation" >&2
+	exit 2
+	;;
+esac
+
+# Query each target, not the client version or the other upstream's version.
+# A failed lookup must stop the operation rather than fall back to a reset.
+version=$(mysql -uroot -h"$host" -P"$port" --batch --skip-column-names -e 'SELECT VERSION()')
+if [[ "${version,,}" == *mariadb* ]]; then
+	# MariaDB keeps the old statements, including versions with a 5.5.5- prefix.
+	:
+elif [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+ ]]; then
+	major=${BASH_REMATCH[1]}
+	minor=${BASH_REMATCH[2]}
+	if ((10#$major > 8 || (10#$major == 8 && 10#$minor >= 4))); then
+		case "$operation" in
+		reset) sql="RESET BINARY LOGS AND GTIDS" ;;
+		status) sql="SHOW BINARY LOG STATUS" ;;
+		esac
+	fi
+else
+	echo "cannot determine upstream version at $host:$port: $version" >&2
+	exit 2
+fi
+
+mysql -uroot -h"$host" -P"$port" "$@" -e "$sql"
