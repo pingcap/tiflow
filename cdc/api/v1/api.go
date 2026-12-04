@@ -68,42 +68,41 @@ func RegisterOpenAPIRoutes(router *gin.Engine, api OpenAPI) {
 	v1.Use(middleware.CheckServerReadyMiddleware(api.capture))
 	v1.Use(middleware.LogMiddleware())
 	v1.Use(middleware.ErrorHandleMiddleware())
+	authenticateMiddleware := middleware.AuthenticateMiddleware(api.capture)
 
 	// common API
 	v1.GET("/status", api.ServerStatus)
 	v1.GET("/health", api.Health)
-	v1.POST("/log", middleware.AuthenticateMiddleware(api.capture), SetLogLevel)
+	v1.POST("/log", authenticateMiddleware, SetLogLevel)
 
 	ownerMiddleware := middleware.ForwardToOwnerMiddleware(api.capture)
-	authenticateMiddleware := middleware.AuthenticateMiddleware(api.capture)
 
 	// changefeed API
 	changefeedGroup := v1.Group("/changefeeds")
-	changefeedGroup.GET("", ownerMiddleware, api.ListChangefeed)
-	changefeedGroup.GET("/:changefeed_id", ownerMiddleware, api.GetChangefeed)
-	changefeedGroup.POST("", ownerMiddleware, authenticateMiddleware, api.CreateChangefeed)
-	changefeedGroup.PUT("/:changefeed_id", ownerMiddleware, authenticateMiddleware, api.UpdateChangefeed)
-	changefeedGroup.POST("/:changefeed_id/pause", ownerMiddleware, authenticateMiddleware, api.PauseChangefeed)
-	changefeedGroup.POST("/:changefeed_id/resume", ownerMiddleware, authenticateMiddleware, api.ResumeChangefeed)
-	changefeedGroup.DELETE("/:changefeed_id", ownerMiddleware, authenticateMiddleware, api.RemoveChangefeed)
-	changefeedGroup.POST("/:changefeed_id/tables/rebalance_table", ownerMiddleware, authenticateMiddleware, api.RebalanceTables)
-	changefeedGroup.POST("/:changefeed_id/tables/move_table", ownerMiddleware, authenticateMiddleware, api.MoveTable)
+	changefeedGroup.GET("", authenticateMiddleware, ownerMiddleware, api.ListChangefeed)
+	changefeedGroup.GET("/:changefeed_id", authenticateMiddleware, ownerMiddleware, api.GetChangefeed)
+	changefeedGroup.POST("", authenticateMiddleware, ownerMiddleware, api.CreateChangefeed)
+	changefeedGroup.PUT("/:changefeed_id", authenticateMiddleware, ownerMiddleware, api.UpdateChangefeed)
+	changefeedGroup.POST("/:changefeed_id/pause", authenticateMiddleware, ownerMiddleware, api.PauseChangefeed)
+	changefeedGroup.POST("/:changefeed_id/resume", authenticateMiddleware, ownerMiddleware, api.ResumeChangefeed)
+	changefeedGroup.DELETE("/:changefeed_id", authenticateMiddleware, ownerMiddleware, api.RemoveChangefeed)
+	changefeedGroup.POST("/:changefeed_id/tables/rebalance_table", authenticateMiddleware, ownerMiddleware, api.RebalanceTables)
+	changefeedGroup.POST("/:changefeed_id/tables/move_table", authenticateMiddleware, ownerMiddleware, api.MoveTable)
 
 	// owner API
 	ownerGroup := v1.Group("/owner")
-	ownerGroup.POST("/resign", ownerMiddleware, authenticateMiddleware, api.ResignController)
+	ownerGroup.POST("/resign", authenticateMiddleware, ownerMiddleware, api.ResignController)
 
 	// processor API
 	processorGroup := v1.Group("/processors")
-	processorGroup.GET("", ownerMiddleware, api.ListProcessor)
+	processorGroup.GET("", authenticateMiddleware, ownerMiddleware, api.ListProcessor)
 	processorGroup.GET("/:changefeed_id/:capture_id",
-		ownerMiddleware, api.GetProcessor)
+		authenticateMiddleware, ownerMiddleware, api.GetProcessor)
 
 	// capture API
 	captureGroup := v1.Group("/captures")
-	captureGroup.Use(ownerMiddleware)
-	captureGroup.GET("", api.ListCapture)
-	captureGroup.PUT("/drain", authenticateMiddleware, api.DrainCapture)
+	captureGroup.GET("", authenticateMiddleware, ownerMiddleware, api.ListCapture)
+	captureGroup.PUT("/drain", authenticateMiddleware, ownerMiddleware, api.DrainCapture)
 }
 
 // ListChangefeed lists all changgefeeds in cdc cluster

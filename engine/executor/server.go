@@ -34,6 +34,7 @@ import (
 	"github.com/pingcap/tiflow/engine/framework/registry"
 	"github.com/pingcap/tiflow/engine/framework/taskutil"
 	"github.com/pingcap/tiflow/engine/internal/pkg/discovery"
+	"github.com/pingcap/tiflow/engine/internal/pkg/peeridentity"
 	"github.com/pingcap/tiflow/engine/model"
 	pkgClient "github.com/pingcap/tiflow/engine/pkg/client"
 	dcontext "github.com/pingcap/tiflow/engine/pkg/context"
@@ -360,8 +361,8 @@ func (s *Server) Stop() {
 	// TODO: unregister self from master.
 }
 
-func (s *Server) startMsgService(ctx context.Context, wg *errgroup.Group) (err error) {
-	s.msgServer, err = p2p.NewDependentMessageRPCService(string(s.selfID), nil, s.grpcSrv)
+func (s *Server) startMsgService(ctx context.Context, wg *errgroup.Group, opts ...p2p.MessageServerOpt) (err error) {
+	s.msgServer, err = p2p.NewDependentMessageRPCService(string(s.selfID), nil, s.grpcSrv, opts...)
 	if err != nil {
 		return err
 	}
@@ -415,8 +416,22 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := s.metastores.Init(ctx, s.masterClient); err != nil {
+		return err
+	}
+	identityStore, err := peeridentity.NewStore(s.metastores.FrameworkClientConn())
+	if err != nil {
+		return err
+	}
+	identity, err := peeridentity.New(ctx, identityStore, s.cfg.AdvertiseAddr, s.registeredNodeAddress)
+	if err != nil {
+		return err
+	}
 	err = s.selfRegister(ctx)
 	if err != nil {
+		return err
+	}
+	if err := identity.Bind(ctx, string(s.selfID)); err != nil {
 		return err
 	}
 
@@ -426,7 +441,8 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	defer s.resourceBroker.Close()
 
-	s.p2pMsgRouter = p2p.NewMessageRouter(p2p.NodeID(s.selfID), s.cfg.AdvertiseAddr)
+	s.p2pMsgRouter = p2p.NewMessageRouter(p2p.NodeID(s.selfID), s.cfg.AdvertiseAddr, identity.ClientOption())
+	defer s.p2pMsgRouter.Close()
 
 	s.grpcSrv = grpc.NewServer(
 		grpc.StreamInterceptor(grpcprometheus.StreamServerInterceptor),
@@ -435,18 +451,13 @@ func (s *Server) Run(ctx context.Context) error {
 			rpcutil.NormalizeError(),
 		),
 	)
-	err = s.startMsgService(ctx, wg)
+	err = s.startMsgService(ctx, wg, identity.ServerOption())
 	if err != nil {
 		return err
 	}
 
 	err = s.startTCPService(ctx, wg)
 	if err != nil {
-		return err
-	}
-
-	if err := s.metastores.Init(ctx, s.masterClient); err != nil {
-		log.L().Error("Failed to init metastores", zap.Error(err))
 		return err
 	}
 
@@ -625,6 +636,28 @@ func (s *Server) selfRegister(ctx context.Context) error {
 	s.selfID = executorID
 	log.L().Info("register successful", zap.String("executor-id", string(executorID)))
 	return nil
+}
+
+func (s *Server) registeredNodeAddress(ctx context.Context, nodeID p2p.NodeID) (string, error) {
+	masters, err := s.masterClient.ListMasters(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, master := range masters {
+		if master.Id == nodeID {
+			return master.Address, nil
+		}
+	}
+	executors, err := s.masterClient.ListExecutors(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, executor := range executors {
+		if executor.Id == nodeID {
+			return executor.Address, nil
+		}
+	}
+	return "", errors.Errorf("engine node %q is not registered", nodeID)
 }
 
 // TODO: Right now heartbeat maintainable is too simple. We should look into

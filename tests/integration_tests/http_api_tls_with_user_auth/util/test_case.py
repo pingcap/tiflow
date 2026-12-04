@@ -79,12 +79,12 @@ def create_changefeed(sink_uri):
 def list_changefeed():
     # test state: all
     url = BASE_URL0+"/changefeeds?state=all"
-    resp = rq.get(url, cert=CERT, verify=VERIFY)
+    resp = rq.get(url, auth=Auth, cert=CERT, verify=VERIFY)
     assert resp.status_code == rq.codes.ok
 
     # test state: normal
     url = BASE_URL0+"/changefeeds?state=normal"
-    resp = rq.get(url, cert=CERT, verify=VERIFY)
+    resp = rq.get(url, auth=Auth, cert=CERT, verify=VERIFY)
     assert resp.status_code == rq.codes.ok
     data = resp.json()
     for changefeed in data:
@@ -92,7 +92,7 @@ def list_changefeed():
 
     # test state: stopped
     url = BASE_URL0+"/changefeeds?state=stopped"
-    resp = rq.get(url, cert=CERT, verify=VERIFY)
+    resp = rq.get(url, auth=Auth, cert=CERT, verify=VERIFY)
     assert resp.status_code == rq.codes.ok
     data = resp.json()
     for changefeed in data:
@@ -104,12 +104,12 @@ def list_changefeed():
 def get_changefeed():
     # test get changefeed success
     url = BASE_URL0+"/changefeeds/changefeed-test1"
-    resp = rq.get(url, cert=CERT, verify=VERIFY)
+    resp = rq.get(url, auth=Auth, cert=CERT, verify=VERIFY)
     assert resp.status_code == rq.codes.ok
 
     # test get changefeed failed
     url = BASE_URL0+"/changefeeds/changefeed-not-exists"
-    resp = rq.get(url, cert=CERT, verify=VERIFY)
+    resp = rq.get(url, auth=Auth, cert=CERT, verify=VERIFY)
     assert resp.status_code == rq.codes.bad_request
     data = resp.json()
     assert data["error_code"] == "CDC:ErrChangeFeedNotExists"
@@ -129,7 +129,7 @@ def pause_changefeed():
     # check if pause changefeed success
     url = BASE_URL0+"/changefeeds/changefeed-test2"
     for i in range(RETRY_TIME):
-        resp = rq.get(url, cert=CERT, verify=VERIFY)
+        resp = rq.get(url, auth=Auth, cert=CERT, verify=VERIFY)
         assert resp.status_code == rq.codes.ok
         data = resp.json()
         if data["state"] == "stopped":
@@ -206,7 +206,7 @@ def resume_changefeed():
     # check if resume changefeed success
     url = BASE_URL1+"/changefeeds/changefeed-test2"
     for i in range(RETRY_TIME):
-        resp = rq.get(url, cert=CERT, verify=VERIFY)
+        resp = rq.get(url, auth=Auth, cert=CERT, verify=VERIFY)
         assert resp.status_code == rq.codes.ok
         data = resp.json()
         if data["state"] == "normal":
@@ -290,7 +290,7 @@ def resign_owner():
 
 def list_capture():
     url = BASE_URL0 + "/captures"
-    resp = rq.get(url, cert=CERT, verify=VERIFY)
+    resp = rq.get(url, auth=Auth, cert=CERT, verify=VERIFY)
     assert resp.status_code == rq.codes.ok
 
     print("pass test: list captures")
@@ -298,7 +298,7 @@ def list_capture():
 
 def list_processor():
     url = BASE_URL0 + "/processors"
-    resp = rq.get(url, cert=CERT, verify=VERIFY)
+    resp = rq.get(url, auth=Auth, cert=CERT, verify=VERIFY)
     assert resp.status_code == rq.codes.ok
 
     print("pass test: list processors")
@@ -307,12 +307,12 @@ def list_processor():
 def get_processor():
     # list processor to get changefeed_id and capture_id
     base_url = BASE_URL0 + "/processors"
-    resp = rq.get(base_url, cert=CERT, verify=VERIFY)
+    resp = rq.get(base_url, auth=Auth, cert=CERT, verify=VERIFY)
     assert resp.status_code == rq.codes.ok
     data = resp.json()[0]
     time.sleep(2)
     url = base_url + "/changefeed-test1/" + data["capture_id"]
-    resp = rq.get(url, cert=CERT, verify=VERIFY)
+    resp = rq.get(url, auth=Auth, cert=CERT, verify=VERIFY)
     # print error message for debug
     if (resp.status_code != rq.codes.ok):
         print("request url", url)
@@ -322,7 +322,7 @@ def get_processor():
 
     # test capture_id error and cdc server no panic
     url = base_url + "/" + data["changefeed_id"] + "/" + "non-exist-capture-id"
-    resp = rq.get(url, cert=CERT, verify=VERIFY)
+    resp = rq.get(url, auth=Auth, cert=CERT, verify=VERIFY)
     assert resp.status_code == rq.codes.bad_request
 
     print("pass test: get processor")
@@ -347,6 +347,86 @@ def get_status():
     assert resp.json()["is_owner"]
 
     print("pass test: get status")
+
+
+def check_authentication():
+    # Test both captures so a follower cannot bypass authentication by forwarding.
+    protected_routes = [
+        ("POST", "/admin/log"),
+        ("GET", "/config"),
+        ("GET", "/debug/info"),
+        ("GET", "/debug/pprof/"),
+        ("POST", "/capture/owner/resign"),
+        ("POST", "/capture/owner/admin"),
+        ("POST", "/capture/owner/rebalance_trigger"),
+        ("POST", "/capture/owner/move_table"),
+        ("POST", "/api/v1/log"),
+        ("POST", "/api/v1/changefeeds"),
+        ("PUT", "/api/v1/changefeeds/test"),
+        ("DELETE", "/api/v1/changefeeds/test"),
+        ("POST", "/api/v1/changefeeds/test/pause"),
+        ("POST", "/api/v1/changefeeds/test/resume"),
+        ("POST", "/api/v1/changefeeds/test/tables/rebalance_table"),
+        ("POST", "/api/v1/changefeeds/test/tables/move_table"),
+        ("POST", "/api/v1/owner/resign"),
+        ("PUT", "/api/v1/captures/drain"),
+        ("POST", "/api/v2/log"),
+        ("POST", "/api/v2/changefeeds"),
+        ("PUT", "/api/v2/changefeeds/test"),
+        ("DELETE", "/api/v2/changefeeds/test"),
+        ("POST", "/api/v2/changefeeds/test/pause"),
+        ("POST", "/api/v2/changefeeds/test/resume"),
+        ("GET", "/api/v2/changefeeds/test/meta_info"),
+        ("POST", "/api/v2/captures/test/drain"),
+        ("POST", "/api/v2/owner/resign"),
+        ("GET", "/api/v2/unsafe/metadata"),
+        ("POST", "/api/v2/unsafe/resolve_lock"),
+        ("DELETE", "/api/v2/unsafe/service_gc_safepoint"),
+    ]
+    read_routes = [
+        ("GET", "/api/v1/changefeeds"),
+        ("GET", "/api/v1/captures"),
+        ("GET", "/api/v1/processors"),
+        ("GET", "/api/v2/changefeeds"),
+        ("GET", "/api/v2/captures"),
+        ("GET", "/api/v2/processors"),
+        ("POST", "/api/v2/tso"),
+    ]
+    for base_url in ["https://127.0.0.1:8300", "https://127.0.0.1:8301"]:
+        for method, path in protected_routes + read_routes:
+            for credentials in [None, ("other", "test-password"), ("ticdc", "wrong-password")]:
+                resp = rq.request(method, base_url + path, auth=credentials, json={},
+                                  cert=CERT, verify=VERIFY, timeout=10)
+                assert resp.status_code == rq.codes.unauthorized, (path, resp.status_code, resp.text)
+
+        # Existing allow-listed users retain access without additional configuration.
+        for method, path in read_routes + [("GET", "/config"), ("GET", "/debug/info")]:
+            resp = rq.request(method, base_url + path, auth=Auth, json={},
+                              cert=CERT, verify=VERIFY, timeout=10)
+            assert resp.status_code == rq.codes.ok, (path, resp.status_code, resp.text)
+
+    print("pass test: HTTP authentication without additional configuration")
+
+
+def invalid_admin_jobs():
+    invalid_types = ["", "invalid", "0", "4", "5", "100", "-1",
+                     "4294967297", "4294967298", "4294967299",
+                     "9223372036854775807", "-9223372036854775808",
+                     "9223372036854775808"]
+    for base_url in ["https://127.0.0.1:8300", "https://127.0.0.1:8301"]:
+        for typ in invalid_types:
+            resp = rq.post(base_url + "/capture/owner/admin", auth=Auth,
+                           data={"admin-job": typ, "cf-id": "changefeed-test1"},
+                           cert=CERT, verify=VERIFY, timeout=10)
+            assert resp.status_code == rq.codes.bad_request, (typ, resp.status_code, resp.text)
+
+        # Querying through the owner after invalid requests proves it still processes jobs.
+        resp = rq.get(base_url + "/api/v2/changefeeds/changefeed-test1", auth=Auth,
+                      cert=CERT, verify=VERIFY, timeout=10)
+        assert resp.status_code == rq.codes.ok, (resp.status_code, resp.text)
+        assert resp.json()["state"] == "normal", resp.text
+
+    print("pass test: invalid admin jobs do not interrupt the owner")
 
 
 def set_log_level():
@@ -380,7 +460,7 @@ def verify_table():
         try:
             data = json.dumps({})
             headers = {"Content-Type": "application/json"}
-            resp = rq.post(url, data=data, headers=headers,
+            resp = rq.post(url, auth=Auth, data=data, headers=headers,
                            cert=CERT, verify=VERIFY, timeout=5)
             if resp.status_code == rq.codes.ok:
                 break
@@ -410,7 +490,7 @@ def verify_table():
     })
     headers = {"Content-Type": "application/json"}
     for i in range(RETRY_TIME):
-        resp = rq.post(url, data=data, headers=headers,
+        resp = rq.post(url, auth=Auth, data=data, headers=headers,
                        cert=CERT, verify=VERIFY)
         if resp.status_code == rq.codes.ok:
             break
@@ -429,7 +509,7 @@ def get_tso():
     url = BASE_URL0_V2+"/tso"
     data = json.dumps({})
     headers = {"Content-Type": "application/json"}
-    resp = rq.post(url, data=data, headers=headers, cert=CERT, verify=VERIFY)
+    resp = rq.post(url, auth=Auth, data=data, headers=headers, cert=CERT, verify=VERIFY)
     assert resp.status_code == rq.codes.ok
 
     print("pass test: get tso")
@@ -590,6 +670,8 @@ if __name__ == "__main__":
     FUNC_MAP = {
         "check_health": check_health,
         "get_status": get_status,
+        "check_authentication": check_authentication,
+        "invalid_admin_jobs": invalid_admin_jobs,
         "create_changefeed": create_changefeed,
         "list_changefeed": list_changefeed,
         "get_changefeed": get_changefeed,

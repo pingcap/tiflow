@@ -62,6 +62,8 @@ func newServerForTesting(t *testing.T, serverID string) (server *MessageServer, 
 
 	config := *defaultServerConfig4Testing
 	server = NewMessageServer(serverID, &config)
+	// These tests isolate transport behavior; authentication has dedicated tests.
+	server.authenticateStream = func(context.Context, *p2p.StreamMeta, []byte) error { return nil }
 	p2p.RegisterCDCPeerToPeerServer(grpcServer, server)
 
 	var wg sync.WaitGroup

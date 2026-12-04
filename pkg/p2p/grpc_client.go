@@ -15,6 +15,7 @@ package p2p
 
 import (
 	"context"
+	"crypto/ed25519"
 	"sync"
 	"time"
 
@@ -31,7 +32,9 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
+	"google.golang.org/grpc/codes"
 	gRPCPeer "google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
 )
 
 // grpcMessageClient is a client used to send peer messages.
@@ -139,6 +142,14 @@ func (c *grpcMessageClient) Run(
 			release()
 			return errors.Trace(err)
 		}
+		if cerrors.ErrCaptureNotExist.Equal(err) {
+			// The capture watch may not have removed a departing peer yet. Its
+			// missing lease is a topology change, not an authentication failure.
+			log.Debug("peer message receiver is no longer registered",
+				zap.String("receiverID", receiverID))
+			release()
+			continue
+		}
 		log.Warn("peer message client detected error, restarting", zap.Error(err))
 		release()
 		continue
@@ -152,16 +163,50 @@ func (c *grpcMessageClient) launchStream(ctx context.Context, gRPCClient p2p.CDC
 
 	cancelCtx, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
+	// Bound registry lookup and the handshake without limiting the stream lifetime.
+	handshakeTimer := time.AfterFunc(streamHandshakeTimeout, cancelStream)
+	defer handshakeTimer.Stop()
+
+	signed := c.config.PrivateKey != nil
+	if signed && c.config.PeerPublicKeyResolver != nil {
+		key, err := c.config.PeerPublicKeyResolver(cancelCtx, meta.ReceiverId)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		switch len(key) {
+		case 0:
+			// A registered legacy receiver waits for metadata before sending headers.
+			// Do not wait for a challenge it cannot produce.
+			signed = false
+		case ed25519.PublicKeySize:
+		default:
+			return status.Error(codes.Unauthenticated, "invalid registered peer public key")
+		}
+	}
 
 	clientStream, err := gRPCClient.SendMessage(cancelCtx)
 	if err != nil {
 		return errors.Trace(err)
+	}
+	if signed {
+		header, err := clientStream.Header()
+		if err != nil {
+			return errors.Trace(err)
+		}
+		challenges := header.Get(streamChallengeHeader)
+		if len(challenges) != 1 {
+			return errors.New("peer server did not provide an authentication challenge")
+		}
+		if err := signStreamMeta(meta, []byte(challenges[0]), c.config.PrivateKey); err != nil {
+			return err
+		}
 	}
 
 	err = clientStream.Send(&p2p.MessagePacket{Meta: meta})
 	if err != nil {
 		return errors.Trace(err)
 	}
+	handshakeTimer.Stop()
 
 	return errors.Trace(c.run(ctx, clientStream, cancelStream))
 }

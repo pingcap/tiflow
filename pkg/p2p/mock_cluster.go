@@ -15,6 +15,8 @@ package p2p
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
 	"net"
 	"sync"
@@ -30,6 +32,7 @@ import (
 
 // MockCluster mocks the whole peer-messaging cluster.
 type MockCluster struct {
+	mu    sync.RWMutex
 	Nodes map[NodeID]*MockNode
 }
 
@@ -41,8 +44,9 @@ type MockNode struct {
 	Server *MessageServer
 	Router MessageRouter
 
-	cancel func()
-	wg     sync.WaitGroup
+	cancel    func()
+	wg        sync.WaitGroup
+	publicKey ed25519.PublicKey
 }
 
 // read only
@@ -67,19 +71,27 @@ var clientConfig4MockCluster = &MessageClientConfig{
 	MaxRecvMsgSize:          4 * 1024 * 1024, // 4MB
 }
 
-func newMockNode(t *testing.T, id NodeID) *MockNode {
+func newMockNode(t *testing.T, id NodeID, resolver PeerPublicKeyResolver) *MockNode {
 	port := freeport.GetPort()
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	serverConfig := *serverConfig4MockCluster
+	serverConfig.PeerPublicKeyResolver = resolver
+	clientConfig := *clientConfig4MockCluster
+	clientConfig.PrivateKey = privateKey
+	clientConfig.PeerPublicKeyResolver = resolver
 
 	ret := &MockNode{
 		Addr:   addr,
 		ID:     id,
-		Server: NewMessageServer(id, serverConfig4MockCluster),
+		Server: NewMessageServer(id, &serverConfig),
 		// Note that TLS is disabled.
-		Router: NewMessageRouter(id, &security.Credential{}, clientConfig4MockCluster),
-		cancel: cancel,
+		Router:    NewMessageRouter(id, &security.Credential{}, &clientConfig),
+		cancel:    cancel,
+		publicKey: publicKey,
 	}
 
 	grpcServer := grpc.NewServer()
@@ -126,7 +138,18 @@ func NewMockCluster(t *testing.T, nodeCount int) *MockCluster {
 
 	for i := 0; i < nodeCount; i++ {
 		id := fmt.Sprintf("capture-%d", i)
-		ret.Nodes[id] = newMockNode(t, id)
+		node := newMockNode(t, id, func(_ context.Context, peerID NodeID) (ed25519.PublicKey, error) {
+			ret.mu.RLock()
+			defer ret.mu.RUnlock()
+			peer := ret.Nodes[peerID]
+			if peer == nil {
+				return nil, fmt.Errorf("peer %q is not registered", peerID)
+			}
+			return peer.publicKey, nil
+		})
+		ret.mu.Lock()
+		ret.Nodes[id] = node
+		ret.mu.Unlock()
 	}
 
 	for _, sourceNode := range ret.Nodes {
