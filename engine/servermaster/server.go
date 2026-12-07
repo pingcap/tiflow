@@ -32,6 +32,7 @@ import (
 	pb "github.com/pingcap/tiflow/engine/enginepb"
 	"github.com/pingcap/tiflow/engine/framework/metadata"
 	frameModel "github.com/pingcap/tiflow/engine/framework/model"
+	"github.com/pingcap/tiflow/engine/internal/pkg/peeridentity"
 	"github.com/pingcap/tiflow/engine/model"
 	pkgClient "github.com/pingcap/tiflow/engine/pkg/client"
 	dcontext "github.com/pingcap/tiflow/engine/pkg/context"
@@ -150,15 +151,11 @@ func NewServer(cfg *Config) (*Server, error) {
 	log.Info("creating server master", zap.Stringer("config", cfg))
 
 	id := generateNodeID(cfg.Name)
-	msgService := p2p.NewMessageRPCServiceWithRPCServer(id, nil, nil)
-	p2pMsgRouter := p2p.NewMessageRouter(id, cfg.AdvertiseAddr)
 
 	server := &Server{
 		id:               id,
 		cfg:              cfg,
 		leaderDegrader:   newFeatureDegrader(),
-		msgService:       msgService,
-		p2pMsgRouter:     p2pMsgRouter,
 		rpcLogRL:         rate.NewLimiter(rate.Every(time.Second*5), 3 /*burst*/),
 		metrics:          newServerMasterMetric(),
 		metaStoreManager: NewMetaStoreManager(),
@@ -345,6 +342,20 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	identityStore, err := peeridentity.NewStore(s.frameworkClientConn)
+	if err != nil {
+		return err
+	}
+	identity, err := peeridentity.New(ctx, identityStore, s.cfg.AdvertiseAddr, s.registeredNodeAddress)
+	if err != nil {
+		return err
+	}
+	if err := identity.Bind(ctx, s.id); err != nil {
+		return err
+	}
+	s.msgService = p2p.NewMessageRPCServiceWithRPCServer(s.id, nil, nil, identity.ServerOption())
+	s.p2pMsgRouter = p2p.NewMessageRouter(s.id, s.cfg.AdvertiseAddr, identity.ClientOption())
+	defer s.p2pMsgRouter.Close()
 
 	// Elector relies on meta store, so it should be initialized after meta store.
 	if err := s.initElector(); err != nil {
@@ -381,6 +392,24 @@ func (s *Server) Run(ctx context.Context) error {
 	})
 
 	return wg.Wait()
+}
+
+func (s *Server) registeredNodeAddress(ctx context.Context, nodeID p2p.NodeID) (string, error) {
+	for _, member := range s.elector.GetMembers() {
+		if member.ID == nodeID {
+			return member.Address, nil
+		}
+	}
+	executors, err := s.frameMetaClient.QueryExecutors(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, executor := range executors {
+		if string(executor.ID) == nodeID {
+			return executor.Address, nil
+		}
+	}
+	return "", errors.Errorf("engine node %q is not registered", nodeID)
 }
 
 func (s *Server) registerMetaStore(ctx context.Context) error {

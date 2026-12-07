@@ -40,3 +40,11 @@ max-backups = 0
 # cert-allowed-cn = ["cn1","cn2"]
 ## Use mtls or just tls when proper cert/ca/key are provided.
 # mtls = false
+
+# Authenticate API clients with their upstream TiDB username and password.
+# Enable TLS above when using password authentication.
+# client-user-required = true
+# client-allowed-user = ["ticdc"]
+# Allow-listed users can access protected APIs after upstream TiDB authentication.
+# Apply the same allow-list to every capture.
+# Health, status and Prometheus metrics remain public.

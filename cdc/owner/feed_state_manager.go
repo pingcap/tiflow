@@ -46,8 +46,8 @@ const (
 // 3. Handle warnings
 // 4. Control the status of a changefeed
 type FeedStateManager interface {
-	// PushAdminJob pushed an admin job to the admin job queue
-	PushAdminJob(job *model.AdminJob)
+	// PushAdminJob validates and pushes an externally submitted admin job to the queue.
+	PushAdminJob(job *model.AdminJob) error
 	// Tick is the main logic of the FeedStateManager, it will be called periodically
 	// resolvedTs is the resolvedTs of the changefeed
 	// returns true if there is a pending admin job, if so changefeed should not run the tick logic
@@ -260,16 +260,12 @@ func (m *feedStateManager) MarkFinished() {
 	})
 }
 
-func (m *feedStateManager) PushAdminJob(job *model.AdminJob) {
-	switch job.Type {
-	case model.AdminStop, model.AdminResume, model.AdminRemove:
-	default:
-		log.Panic("Can not handle this job",
-			zap.String("namespace", m.state.GetID().Namespace),
-			zap.String("changefeed", m.state.GetID().ID),
-			zap.String("changefeedState", string(m.state.GetChangefeedInfo().State)), zap.Any("job", job))
+func (m *feedStateManager) PushAdminJob(job *model.AdminJob) error {
+	if err := job.Validate(); err != nil {
+		return err
 	}
 	m.pushAdminJob(job)
+	return nil
 }
 
 func (m *feedStateManager) handleAdminJob() (jobsPending bool) {

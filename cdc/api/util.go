@@ -191,6 +191,9 @@ func WriteData(w http.ResponseWriter, data interface{}) {
 func HandleOwnerJob(
 	ctx context.Context, capture capture.Capture, job model.AdminJob,
 ) error {
+	if err := job.Validate(); err != nil {
+		return err
+	}
 	// Use buffered channel to prevent blocking owner from happening.
 	done := make(chan error, 1)
 	o, err := capture.GetOwner()

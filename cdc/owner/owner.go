@@ -612,7 +612,9 @@ func (o *ownerImpl) handleJobs(ctx context.Context) {
 		}
 		switch job.Tp {
 		case ownerJobTypeAdminJob:
-			cfReactor.feedStateManager.PushAdminJob(job.AdminJob)
+			if err := cfReactor.feedStateManager.PushAdminJob(job.AdminJob); err != nil {
+				job.done <- err
+			}
 		case ownerJobTypeScheduleTable:
 			// Scheduler is created lazily, it is nil before initialization.
 			if cfReactor.scheduler != nil {

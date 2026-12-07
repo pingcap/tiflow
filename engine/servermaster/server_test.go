@@ -30,6 +30,8 @@ import (
 	pb "github.com/pingcap/tiflow/engine/enginepb"
 	"github.com/pingcap/tiflow/engine/model"
 	"github.com/pingcap/tiflow/engine/pkg/openapi"
+	ormMock "github.com/pingcap/tiflow/engine/pkg/orm/mock"
+	ormModel "github.com/pingcap/tiflow/engine/pkg/orm/model"
 	"github.com/pingcap/tiflow/engine/pkg/p2p"
 	"github.com/pingcap/tiflow/pkg/election"
 	electionMock "github.com/pingcap/tiflow/pkg/election/mock"
@@ -44,6 +46,29 @@ func init() {
 	if err != nil {
 		panic(err)
 	}
+}
+
+func TestRegisteredNodeAddress(t *testing.T) {
+	ctx := context.Background()
+	ctrl := gomock.NewController(t)
+	elector := electionMock.NewMockElector(ctrl)
+	elector.EXPECT().GetMembers().Return([]*election.Member{{ID: "master", Address: "master:8300"}}).AnyTimes()
+	store := ormMock.NewMockClient(ctrl)
+	var storeErr error
+	store.EXPECT().QueryExecutors(gomock.Any()).DoAndReturn(func(context.Context) ([]*ormModel.Executor, error) {
+		return []*ormModel.Executor{{ID: "executor", Address: "executor:8300"}}, storeErr
+	}).AnyTimes()
+	s := &Server{elector: elector, frameMetaClient: store}
+	for id, want := range map[string]string{"master": "master:8300", "executor": "executor:8300"} {
+		addr, err := s.registeredNodeAddress(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, want, addr)
+	}
+	_, err := s.registeredNodeAddress(ctx, "unknown")
+	require.Error(t, err)
+	storeErr = errors.New("executor registry unavailable")
+	_, err = s.registeredNodeAddress(ctx, "executor")
+	require.ErrorIs(t, err, storeErr)
 }
 
 func prepareServerEnv(t *testing.T) *Config {

@@ -72,6 +72,40 @@ func TestManagementRoutesRequireAuthentication(t *testing.T) {
 	}
 }
 
+func TestRoutesRequireAuthentication(t *testing.T) {
+	originalConfig := config.GetGlobalServerConfig()
+	t.Cleanup(func() { config.StoreGlobalServerConfig(originalConfig) })
+	cfg := originalConfig.Clone()
+	cfg.Security.ClientUserRequired = true
+	cfg.Security.ClientAllowedUser = []string{"ticdc"}
+	config.StoreGlobalServerConfig(cfg)
+
+	cp := mock_capture.NewMockCapture(gomock.NewController(t))
+	cp.EXPECT().IsReady().Return(true).AnyTimes()
+	// No upstream lookup, forwarding or API handler may run before authentication.
+	router := gin.New()
+	RegisterRoutes(router, cp, nil)
+	publicPaths := map[string]bool{
+		"/status":        true,
+		"/metrics":       true,
+		"/api/v1/status": true,
+		"/api/v1/health": true,
+		"/api/v2/status": true,
+		"/api/v2/health": true,
+	}
+	for _, route := range router.Routes() {
+		if publicPaths[route.Path] {
+			continue
+		}
+		t.Run(route.Method+route.Path, func(t *testing.T) {
+			req := httptest.NewRequest(route.Method, route.Path, nil)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			require.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
+		})
+	}
+}
+
 func TestServerConfigResponseRedactsSecrets(t *testing.T) {
 	previous := config.GetGlobalServerConfig()
 	cfg := previous.Clone()
