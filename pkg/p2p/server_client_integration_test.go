@@ -62,6 +62,8 @@ func newServerForIntegrationTesting(t *testing.T, serverID string, configOpts ..
 	}
 
 	server = NewMessageServer(serverID, &serverConfig)
+	// Transport/load tests use unsigned synthetic clients; authentication is tested separately.
+	server.authenticateStream = func(context.Context, *p2p.StreamMeta, []byte) error { return nil }
 	p2p.RegisterCDCPeerToPeerServer(grpcServer, server)
 
 	var wg sync.WaitGroup

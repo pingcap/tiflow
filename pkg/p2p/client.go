@@ -15,6 +15,7 @@ package p2p
 
 import (
 	"context"
+	"crypto/ed25519"
 	"sync/atomic"
 	"time"
 
@@ -42,6 +43,11 @@ type MessageClient interface {
 
 // MessageClientConfig is used to configure MessageClient
 type MessageClientConfig struct {
+	// PrivateKey authenticates this capture's streams; it must never be serialized.
+	PrivateKey ed25519.PrivateKey `json:"-"`
+	// PeerPublicKeyResolver identifies legacy receivers during rolling upgrades.
+	// Nil requires signed streams when PrivateKey is configured.
+	PeerPublicKeyResolver PeerPublicKeyResolver `json:"-"`
 	// The size of the sending channel used to buffer
 	// messages before they go to gRPC.
 	SendChannelSize int

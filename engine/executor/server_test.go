@@ -169,6 +169,35 @@ type mockRegisterMasterClient struct {
 	respChan chan *registerExecutorReturnValue
 }
 
+type identityDiscoveryClient struct {
+	client.ServerMasterClient
+	err error
+}
+
+func (c *identityDiscoveryClient) ListMasters(context.Context) ([]*pb.Master, error) {
+	return []*pb.Master{{Id: "master", Address: "master:8300"}}, c.err
+}
+
+func (c *identityDiscoveryClient) ListExecutors(context.Context) ([]*pb.Executor, error) {
+	return []*pb.Executor{{Id: "executor", Address: "executor:8300"}}, c.err
+}
+
+func TestRegisteredNodeAddress(t *testing.T) {
+	ctx := context.Background()
+	discovery := &identityDiscoveryClient{}
+	s := &Server{masterClient: discovery}
+	for id, want := range map[string]string{"master": "master:8300", "executor": "executor:8300"} {
+		addr, err := s.registeredNodeAddress(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, want, addr)
+	}
+	_, err := s.registeredNodeAddress(ctx, "unknown")
+	require.Error(t, err)
+	discovery.err = errors.New("discovery unavailable")
+	_, err = s.registeredNodeAddress(ctx, "master")
+	require.ErrorIs(t, err, discovery.err)
+}
+
 func newMockRegisterMasterClient(chanBufferSize int) *mockRegisterMasterClient {
 	return &mockRegisterMasterClient{
 		respChan: make(chan *registerExecutorReturnValue, chanBufferSize),

@@ -179,6 +179,21 @@ func (mr *MockCDCEtcdClientMockRecorder) GetAllChangeFeedInfo(ctx interface{}) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAllChangeFeedInfo", reflect.TypeOf((*MockCDCEtcdClient)(nil).GetAllChangeFeedInfo), ctx)
 }
 
+// GetCaptureInfo mocks base method.
+func (m *MockCDCEtcdClient) GetCaptureInfo(arg0 context.Context, arg1 string) (*model.CaptureInfo, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetCaptureInfo", arg0, arg1)
+	ret0, _ := ret[0].(*model.CaptureInfo)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetCaptureInfo indicates an expected call of GetCaptureInfo.
+func (mr *MockCDCEtcdClientMockRecorder) GetCaptureInfo(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCaptureInfo", reflect.TypeOf((*MockCDCEtcdClient)(nil).GetCaptureInfo), arg0, arg1)
+}
+
 // GetCaptures mocks base method.
 func (m *MockCDCEtcdClient) GetCaptures(arg0 context.Context) (int64, []*model.CaptureInfo, error) {
 	m.ctrl.T.Helper()

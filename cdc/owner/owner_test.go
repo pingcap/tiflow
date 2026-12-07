@@ -277,6 +277,45 @@ func TestStopChangefeed(t *testing.T) {
 	require.NotContains(t, state.Changefeeds, changefeedID)
 }
 
+func TestHandleJobsRejectsInvalidAdminJobs(t *testing.T) {
+	t.Parallel()
+	id := model.DefaultChangeFeedID("test-changefeed")
+	manager := &feedStateManager{}
+	o := &ownerImpl{changefeeds: map[model.ChangeFeedID]*changefeed{
+		id: {feedStateManager: manager},
+	}}
+	var rejected []chan error
+	for _, typ := range []model.AdminJobType{model.AdminNone, model.AdminFinish, -1, 5, 100} {
+		done := make(chan error, 1)
+		o.EnqueueJob(model.AdminJob{CfID: id, Type: typ}, done)
+		rejected = append(rejected, done)
+	}
+	var accepted []chan error
+	var expected []*model.AdminJob
+	for _, typ := range []model.AdminJobType{model.AdminStop, model.AdminResume, model.AdminRemove} {
+		done := make(chan error, 1)
+		job := model.AdminJob{CfID: id, Type: typ}
+		o.EnqueueJob(job, done)
+		accepted = append(accepted, done)
+		expected = append(expected, &job)
+	}
+	// A bad job must not panic or prevent later valid jobs from being dispatched.
+	require.NotPanics(t, func() { o.handleJobs(context.Background()) })
+	for _, done := range rejected {
+		err, ok := <-done
+		require.True(t, ok)
+		require.True(t, cerror.ErrAPIInvalidParam.Equal(err), "%v", err)
+		_, ok = <-done
+		require.False(t, ok)
+	}
+	for _, done := range accepted {
+		_, ok := <-done
+		require.False(t, ok)
+	}
+	require.Equal(t, expected, manager.adminJobQueue)
+	require.Empty(t, o.takeOwnerJobs())
+}
+
 func TestAdminJob(t *testing.T) {
 	globalVars := vars.NewGlobalVars4Test()
 

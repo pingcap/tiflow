@@ -14,10 +14,22 @@
 package model
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestCaptureP2PIdentityRoundTrip(t *testing.T) {
+	t.Parallel()
+	info := &CaptureInfo{ID: "capture", P2PPublicKey: bytes.Repeat([]byte{1}, ed25519.PublicKeySize)}
+	data, err := info.Marshal()
+	require.NoError(t, err)
+	var decoded CaptureInfo
+	require.NoError(t, decoded.Unmarshal(data))
+	require.Equal(t, info, &decoded)
+}
 
 func TestMarshalUnmarshal(t *testing.T) {
 	t.Parallel()

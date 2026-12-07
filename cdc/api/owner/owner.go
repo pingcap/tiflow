@@ -74,12 +74,16 @@ func RegisterOwnerAPIRoutes(router *gin.Engine, capture capture.Capture) {
 
 	owner.Use(middleware.ErrorHandleMiddleware())
 	owner.Use(middleware.LogMiddleware())
+<<<<<<< HEAD
+=======
+	authenticateMiddleware := middleware.AuthenticateMiddleware(capture)
+>>>>>>> a7f23de6c1 (security(ticdc): harden API access and peer authentication (#13042))
 
-	owner.POST("/resign", gin.WrapF(ownerAPI.handleResignOwner))
-	owner.POST("/admin", gin.WrapF(ownerAPI.handleChangefeedAdmin))
-	owner.POST("/rebalance_trigger", gin.WrapF(ownerAPI.handleRebalanceTrigger))
-	owner.POST("/move_table", gin.WrapF(ownerAPI.handleMoveTable))
-	owner.POST("/changefeed/query", gin.WrapF(ownerAPI.handleChangefeedQuery))
+	owner.POST("/resign", authenticateMiddleware, gin.WrapF(ownerAPI.handleResignOwner))
+	owner.POST("/admin", authenticateMiddleware, gin.WrapF(ownerAPI.handleChangefeedAdmin))
+	owner.POST("/rebalance_trigger", authenticateMiddleware, gin.WrapF(ownerAPI.handleRebalanceTrigger))
+	owner.POST("/move_table", authenticateMiddleware, gin.WrapF(ownerAPI.handleMoveTable))
+	owner.POST("/changefeed/query", authenticateMiddleware, gin.WrapF(ownerAPI.handleChangefeedQuery))
 }
 
 func handleOwnerResp(w http.ResponseWriter, err error) {
@@ -120,7 +124,7 @@ func (h *ownerAPI) handleChangefeedAdmin(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	typeStr := req.Form.Get(api.OpVarAdminJob)
-	typ, err := strconv.ParseInt(typeStr, 10, 64)
+	typ, err := strconv.ParseInt(typeStr, 10, strconv.IntSize)
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest,
 			cerror.ErrAPIInvalidParam.GenWithStack("invalid admin job type: %s", typeStr))
@@ -129,6 +133,10 @@ func (h *ownerAPI) handleChangefeedAdmin(w http.ResponseWriter, req *http.Reques
 	job := model.AdminJob{
 		CfID: model.DefaultChangeFeedID(req.Form.Get(api.OpVarChangefeedID)),
 		Type: model.AdminJobType(typ),
+	}
+	if err := job.Validate(); err != nil {
+		api.WriteError(w, http.StatusBadRequest, err)
+		return
 	}
 
 	err = api.HandleOwnerJob(req.Context(), h.capture, job)

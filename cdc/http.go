@@ -54,13 +54,20 @@ func RegisterRoutes(
 	status.RegisterStatusAPIRoutes(router, capture)
 
 	// Log API
+<<<<<<< HEAD
 	router.POST("/admin/log", gin.WrapF(owner.HandleAdminLogLevel))
 	router.GET("/config", func(c *gin.Context) {
 		c.JSON(http.StatusOK, config.GetGlobalServerConfig())
+=======
+	authenticateMiddleware := middleware.AuthenticateMiddleware(capture)
+	router.POST("/admin/log", middleware.ErrorHandleMiddleware(), authenticateMiddleware, gin.WrapF(owner.HandleAdminLogLevel))
+	router.GET("/config", middleware.ErrorHandleMiddleware(), authenticateMiddleware, func(c *gin.Context) {
+		c.JSON(http.StatusOK, redactServerConfig(config.GetGlobalServerConfig()))
+>>>>>>> a7f23de6c1 (security(ticdc): harden API access and peer authentication (#13042))
 	})
 
 	// pprof debug API
-	pprofGroup := router.Group("/debug/pprof/")
+	pprofGroup := router.Group("/debug/pprof/", middleware.ErrorHandleMiddleware(), authenticateMiddleware)
 	pprofGroup.GET("", gin.WrapF(pprof.Index))
 	pprofGroup.GET("/:any", gin.WrapF(pprof.Index))
 	pprofGroup.GET("/cmdline", gin.WrapF(pprof.Cmdline))
@@ -72,7 +79,8 @@ func RegisterRoutes(
 	// Failpoint API
 	if util.FailpointBuild {
 		// `http.StripPrefix` is needed because `failpoint.HttpHandler` assumes that it handles the prefix `/`.
-		router.Any("/debug/fail/*any", gin.WrapH(http.StripPrefix("/debug/fail", &failpoint.HttpHandler{})))
+		router.Any("/debug/fail/*any", middleware.ErrorHandleMiddleware(), authenticateMiddleware,
+			gin.WrapH(http.StripPrefix("/debug/fail", &failpoint.HttpHandler{})))
 	}
 
 	// Promtheus metrics API

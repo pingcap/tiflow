@@ -70,6 +70,31 @@ func newFeedStateManager4Test(
 	return f
 }
 
+func TestPushAdminJobRejectsInvalidJobs(t *testing.T) {
+	t.Parallel()
+	// Rejection must not depend on the state being initialized or clear pending jobs.
+	manager := &feedStateManager{}
+	stop := &model.AdminJob{Type: model.AdminStop}
+	require.NoError(t, manager.PushAdminJob(stop))
+	for _, job := range []*model.AdminJob{
+		nil,
+		{Type: model.AdminNone},
+		{Type: model.AdminFinish},
+		{Type: -1},
+		{Type: 5},
+		{Type: 100},
+	} {
+		err := manager.PushAdminJob(job)
+		require.True(t, cerror.ErrAPIInvalidParam.Equal(err), "%v", err)
+		require.Equal(t, []*model.AdminJob{stop}, manager.adminJobQueue)
+	}
+	resume := &model.AdminJob{Type: model.AdminResume}
+	remove := &model.AdminJob{Type: model.AdminRemove}
+	require.NoError(t, manager.PushAdminJob(resume))
+	require.NoError(t, manager.PushAdminJob(remove))
+	require.Equal(t, []*model.AdminJob{stop, resume, remove}, manager.adminJobQueue)
+}
+
 func TestHandleJob(t *testing.T) {
 	_, changefeedInfo := vars.NewGlobalVarsAndChangefeedInfo4Test()
 	manager := newFeedStateManager4Test(200, 1600, 0, 2.0)

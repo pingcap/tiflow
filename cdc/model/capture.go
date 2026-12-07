@@ -26,6 +26,8 @@ type CaptureID = string
 type CaptureInfo struct {
 	ID            CaptureID `json:"id"`
 	AdvertiseAddr string    `json:"address"`
+	// P2PPublicKey authenticates streams from this capture incarnation.
+	P2PPublicKey []byte `json:"p2p-public-key,omitempty"`
 
 	Version        string `json:"version"`
 	GitHash        string `json:"git-hash"`
