@@ -275,9 +275,15 @@ const (
 	codeConfigSecretKeyPath
 	codeConfigImportIntoShardingNotSupport
 	codeConfigImportIntoRequiresSharedStorage
+<<<<<<< HEAD
 	// Keep this code aligned with master. 20070 belongs to
 	// codeConfigUnsupportedForeignKeyChecksOption, which is not in nextgen.
 	codeConfigInvalidMetricLabels ErrCode = 20071
+=======
+	codeConfigUnsupportedForeignKeyChecksOption
+	codeConfigInvalidMetricLabels
+	codeConfigInvalidSessionVar
+>>>>>>> 2590ea6424 (security(dm): validate session variable names before building DSN (#12944))
 )
 
 // Binlog operation error code list.
@@ -995,6 +1001,7 @@ var (
 	ErrConfigImportIntoShardingNotSupport       = New(codeConfigImportIntoShardingNotSupport, ClassConfig, ScopeInternal, LevelHigh, "import-into mode does not support sharding (multi-source) scenario", "Please use 'physical' or 'logical' mode for sharding scenarios, or disable sharding mode to use 'import-into'.")
 	ErrConfigImportIntoRequiresSharedStorage    = New(codeConfigImportIntoRequiresSharedStorage, ClassConfig, ScopeInternal, LevelHigh, "import-into mode requires shared storage (s3, gcs, azure, etc.) for loader's dir, but got local path '%s'", "Please use a shared storage URI like s3://bucket/path")
 	ErrConfigInvalidMetricLabels                = New(codeConfigInvalidMetricLabels, ClassConfig, ScopeInternal, LevelMedium, "invalid metric labels: %s", "Please check the `metric-labels` config in the task configuration.")
+	ErrConfigInvalidSessionVar                  = New(codeConfigInvalidSessionVar, ClassConfig, ScopeInternal, LevelMedium, "invalid session variable name: %s", "Please check the `session` config in the configuration file, the name can only contain letters, digits, '_', '.' and '-'.")
 
 	// Binlog operation error.
 	ErrBinlogExtractPosition = New(codeBinlogExtractPosition, ClassBinlogOp, ScopeInternal, LevelHigh, "", "")
