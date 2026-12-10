@@ -1270,10 +1270,10 @@ func TestTaskConfigRedacted(t *testing.T) {
 }
 
 func TestValidateLoaderDir(t *testing.T) {
-	for _, dir := range []string{"/", "/etc", "/root", ".", "..", "../dump", "dump/../../etc"} {
+	for _, dir := range []string{"/", "/etc", "/root", ".", "..", "../dump", "dump/../../etc", "dump/..", "file:///etc", "local:///etc", "file:///%65tc", "file:///tmp/dump/.."} {
 		require.Error(t, validateLoaderDir(dir), dir)
 	}
-	for _, dir := range []string{"", "./dumped_data", "dumped_data", "/tmp/dump", "/data/dump/task", "s3://bucket/path"} {
+	for _, dir := range []string{"", "./dumped_data", "dumped_data", "/tmp/dump", "/data/dump/task", "s3://bucket/path", "file:///tmp/dump", "local:///tmp/dump"} {
 		require.NoError(t, validateLoaderDir(dir), dir)
 	}
 
@@ -1281,4 +1281,8 @@ func TestValidateLoaderDir(t *testing.T) {
 	require.Error(t, cfg.adjust())
 	cfg = &LoaderConfig{Dir: "s3://bucket/path"}
 	require.NoError(t, cfg.adjust())
+
+	t.Chdir("/")
+	require.Error(t, validateLoaderDir("etc"))
+	require.NoError(t, validateLoaderDir("tmp/dump"))
 }

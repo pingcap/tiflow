@@ -20,6 +20,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,7 +46,6 @@ import (
 	"github.com/pingcap/tiflow/pkg/column-mapping"
 	"go.uber.org/zap"
 	"gopkg.in/yaml.v2"
-	"path/filepath"
 )
 
 // Online DDL Scheme.
@@ -342,20 +342,34 @@ func (m *LoaderConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
 // any caller that can reach dm-master, and the dump/loader cleanup removes the
 // directory recursively on the dm-worker host.
 func validateLoaderDir(dir string) error {
-	if strings.TrimSpace(dir) == "" || strings.Contains(dir, "://") {
+	if strings.TrimSpace(dir) == "" {
 		return nil
 	}
-	clean := filepath.Clean(dir)
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return errors.Errorf("invalid loader.dir %q: must not point to the current or a parent directory", dir)
+	// Preserve validation of other URI schemes in the existing storage path.
+	// Only file/local URLs need decoding for this filesystem safeguard.
+	if strings.HasPrefix(dir, "file:") || strings.HasPrefix(dir, "local:") {
+		u, err := objstore.ParseRawURL(dir)
+		if err != nil {
+			return err
+		}
+		dir = u.Path
+	} else if strings.Contains(dir, "://") {
+		return nil
 	}
-	if filepath.IsAbs(clean) {
-		if clean == string(filepath.Separator) {
-			return errors.Errorf("invalid loader.dir %q: must not be the filesystem root", dir)
+	for _, component := range strings.Split(dir, string(filepath.Separator)) {
+		if component == ".." {
+			return errors.Errorf("invalid loader.dir %q: must not contain a parent directory reference", dir)
 		}
-		if filepath.Dir(clean) == string(filepath.Separator) {
-			return errors.Errorf("invalid loader.dir %q: use a dedicated subdirectory instead of a top-level directory", dir)
-		}
+	}
+	if filepath.Clean(dir) == "." {
+		return errors.Errorf("invalid loader.dir %q: must not point to the current directory", dir)
+	}
+	clean, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if clean == string(filepath.Separator) || filepath.Dir(clean) == string(filepath.Separator) {
+		return errors.Errorf("invalid loader.dir %q: use a dedicated subdirectory instead of the filesystem root or a top-level directory", dir)
 	}
 	return nil
 }

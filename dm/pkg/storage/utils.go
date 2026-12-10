@@ -143,17 +143,20 @@ func validateLocalRemoveDir(dir string) error {
 	if strings.TrimSpace(dir) == "" {
 		return nil
 	}
-	clean := filepath.Clean(dir)
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return perrors.Errorf("refuse to remove %q: it points to the current or a parent directory", dir)
+	for _, component := range strings.Split(dir, string(filepath.Separator)) {
+		if component == ".." {
+			return perrors.Errorf("refuse to remove %q: it contains a parent directory reference", dir)
+		}
 	}
-	if filepath.IsAbs(clean) {
-		if clean == string(filepath.Separator) {
-			return perrors.Errorf("refuse to remove %q: it is the filesystem root", dir)
-		}
-		if filepath.Dir(clean) == string(filepath.Separator) {
-			return perrors.Errorf("refuse to remove %q: use a dedicated subdirectory instead of a top-level directory", dir)
-		}
+	if filepath.Clean(dir) == "." {
+		return perrors.Errorf("refuse to remove %q: it points to the current directory", dir)
+	}
+	clean, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if clean == string(filepath.Separator) || filepath.Dir(clean) == string(filepath.Separator) {
+		return perrors.Errorf("refuse to remove %q: use a dedicated subdirectory instead of the filesystem root or a top-level directory", dir)
 	}
 	return nil
 }
@@ -161,18 +164,29 @@ func validateLocalRemoveDir(dir string) error {
 // RemoveAll remove files in dir.
 func RemoveAll(ctx context.Context, dir string, storage storeapi.Storage) error {
 	var err error
-	if storage == nil && IsLocalDiskPath(dir) {
-		if err = validateLocalRemoveDir(dir); err != nil {
-			return err
-		}
-	}
 	var backend *backuppb.StorageBackend
 	if storage == nil {
-		storage, err = CreateStorage(ctx, dir)
+		backend, err = objstore.ParseBackend(dir, nil)
 		if err != nil {
 			return err
 		}
-		backend, err = objstore.ParseBackend(dir, nil)
+		if local := backend.GetLocal(); local != nil {
+			u, err := objstore.ParseRawURL(dir)
+			if err != nil {
+				return err
+			}
+			rawPath := dir
+			if u.Scheme != "" {
+				rawPath = u.Path
+			}
+			if err = validateLocalRemoveDir(rawPath); err != nil {
+				return err
+			}
+			if err = validateLocalRemoveDir(local.Path); err != nil {
+				return err
+			}
+		}
+		storage, err = objstore.New(ctx, backend, &storeapi.Options{})
 		if err != nil {
 			return err
 		}

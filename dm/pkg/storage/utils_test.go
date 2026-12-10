@@ -403,10 +403,31 @@ func TestIsNotExistError(t *testing.T) {
 }
 
 func TestValidateLocalRemoveDir(t *testing.T) {
-	for _, dir := range []string{"/", "/etc", "/root", ".", "..", "../dump", "dump/../../etc"} {
+	for _, dir := range []string{"/", "/etc", "/root", ".", "..", "../dump", "dump/../../etc", "dump/.."} {
 		require.Error(t, validateLocalRemoveDir(dir), dir)
 	}
 	for _, dir := range []string{"", "./dumped_data", "dumped_data", "/tmp/dump", "/data/dump/task"} {
 		require.NoError(t, validateLocalRemoveDir(dir), dir)
 	}
+
+	t.Chdir("/")
+	require.Error(t, validateLocalRemoveDir("etc"))
+	require.NoError(t, validateLocalRemoveDir("tmp/dump"))
+}
+
+func TestRemoveAllLocalDirectoryGuard(t *testing.T) {
+	ctx := context.Background()
+	for _, dir := range []string{"file:///etc", "local:///etc", "file:///%65tc", "local:///%65tc", "file:///tmp/dump/.."} {
+		require.Error(t, RemoveAll(ctx, dir, nil), dir)
+	}
+	for _, scheme := range []string{"", "file://", "local://"} {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "dump.sql")
+		require.NoError(t, os.WriteFile(file, []byte("test"), 0o600))
+		require.NoError(t, RemoveAll(ctx, scheme+dir, nil))
+		_, err := os.Stat(file)
+		require.True(t, os.IsNotExist(err))
+	}
+	t.Chdir("/")
+	require.Error(t, RemoveAll(ctx, "etc", nil))
 }
