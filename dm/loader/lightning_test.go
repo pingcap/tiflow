@@ -312,8 +312,7 @@ func TestMetricProxies(t *testing.T) {
 	require.Equal(t, defaultMetricProxies, l.metricProxies)
 
 	registry := prometheus.NewRegistry()
-	l = &LightningLoader{cfg: &config.SubTaskConfig{MetricsFactory: promauto.With(registry)}}
-	l.initMetricProxies()
+	l.metricProxies = newMetricProxies(promauto.With(registry))
 	require.NotEqual(t, defaultMetricProxies, l.metricProxies)
 	l.metricProxies.loaderExitWithErrorCounter.WithLabelValues("test", "source", "false").Inc()
 	metricFamilies, err := registry.Gather()
