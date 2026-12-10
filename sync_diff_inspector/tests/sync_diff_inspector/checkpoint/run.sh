@@ -37,7 +37,6 @@ for s in ${last_chunk_index_array[@]}; do
 done
 # chunkIndex should be the last Index
 [[ $((${last_chunk_index_array[2]} + 1)) -eq ${last_chunk_index_array[3]} ]] || exit 1
-
 rm -f $OUT_DIR/sync_diff.log
 export GO_FAILPOINTS="github.com/pingcap/tiflow/sync_diff_inspector/splitter/print-chunk-info=return()"
 sync_diff_inspector --redact-info-log=false --config=./config.toml >$OUT_DIR/checkpoint_diff.output
@@ -84,7 +83,6 @@ for s in ${last_chunk_index_array[@]}; do
 done
 # chunkIndex should be the last Index
 [[ $((${last_chunk_index_array[2]} + 2)) -eq ${last_chunk_index_array[3]} ]] || exit 1
-
 rm -f $OUT_DIR/sync_diff.log
 export GO_FAILPOINTS="github.com/pingcap/tiflow/sync_diff_inspector/splitter/print-chunk-info=return()"
 sync_diff_inspector --redact-info-log=false --config=./config.toml >$OUT_DIR/checkpoint_diff.output
