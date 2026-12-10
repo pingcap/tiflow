@@ -67,6 +67,7 @@ var ObfuscatedTLSContentForFeedback string = "REDACTED"
 func (c *SourceConfig) Redacted() *SourceConfig {
 	result := *c
 	result.From = *redactedDBConfig(&c.From)
+	result.Tracer = nil
 	return &result
 }
 

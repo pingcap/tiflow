@@ -39,7 +39,7 @@ func redactedTaskYAML(content string) string {
 	if err != nil {
 		return invalidConfigForLog
 	}
-	return redact.Text(string(data))
+	return redact.Text(redact.YAMLConfig(string(data)))
 }
 
 // redactedSourceYAML decodes a source config and renders its redacted form.

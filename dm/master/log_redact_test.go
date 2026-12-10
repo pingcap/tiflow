@@ -32,7 +32,7 @@ target-database:
     ssl-key-base64: key-material
 loaders:
   loader-1:
-    dir: s3://bucket/path?access-key=ak-secret&secret-access-key=sk-secret
+    dir: s3://bucket/path?sse-kms-context={"team":"etl"}&access-key=ak-secret&secret-access-key=sk-secret
 `
 	out := redactedTaskYAML(in)
 	require.NotContains(t, out, "top-secret")
@@ -44,11 +44,16 @@ loaders:
 	require.Contains(t, out, "task")
 
 	require.Equal(t, invalidConfigForLog, redactedTaskYAML("not: [valid"))
+	require.Equal(t, invalidConfigForLog, redactedTaskYAML("target-database:\n  password:top-secret\n"))
 	require.Equal(t, "  ", redactedTaskYAML("  "))
 }
 
 func TestRedactedSourceYAML(t *testing.T) {
 	in := `source-id: mysql-01
+tracer:
+  password: tracer-secret
+  nested:
+    token: tracer-token
 enable-gtid: true
 from:
   host: 127.0.0.1
@@ -59,6 +64,8 @@ from:
     ssl-ca-base64: ca-material
 `
 	out := redactedSourceYAML(in)
+	require.NotContains(t, out, "tracer-secret")
+	require.NotContains(t, out, "tracer-token")
 	require.NotContains(t, out, "top-secret")
 	require.NotContains(t, out, "ca-material")
 	require.Contains(t, out, "127.0.0.1")
