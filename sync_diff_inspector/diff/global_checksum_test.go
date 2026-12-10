@@ -139,6 +139,11 @@ func (m *mockChecksumSource) GetTables() []*common.TableDiff {
 	return m.tables
 }
 
+func (m *mockChecksumSource) GetSourceTable(r *splitter.RangeInfo) (string, string) {
+	table := m.tables[r.GetTableIndex()]
+	return table.Schema, table.Table
+}
+
 func (m *mockChecksumSource) GetSourceStructInfo(context.Context, int) ([]*model.TableInfo, error) {
 	return nil, nil
 }
