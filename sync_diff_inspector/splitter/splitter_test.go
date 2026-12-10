@@ -652,7 +652,7 @@ func TestBucketSpliter(t *testing.T) {
 			require.NoError(t, err)
 			defer iter.Close()
 
-			chunkCount := requireBucketChunksCoverTable(t, ctx, db, iter, 320)
+			chunkCount := requireBucketChunksCoverTable(ctx, t, db, iter, 320)
 			if chunkSize < 320 {
 				require.Greater(t, chunkCount, 1)
 			} else {
@@ -931,8 +931,8 @@ func createAnalyzedBucketTable(t *testing.T) (*sql.DB, *model.TableInfo) {
 }
 
 func requireBucketChunksCoverTable(
-	t *testing.T,
 	ctx context.Context,
+	t *testing.T,
 	db *sql.DB,
 	iter *BucketIterator,
 	expectedRows int,
@@ -949,18 +949,20 @@ func requireBucketChunksCoverTable(
 		}
 		chunkCount++
 
-		where, args := chunkRange.ToString("")
-		rows, err := db.QueryContext(ctx, "SELECT a FROM bucket_test.test WHERE "+where, args...)
-		require.NoError(t, err)
-		for rows.Next() {
-			var value int
-			require.NoError(t, rows.Scan(&value))
-			_, exists := seen[value]
-			require.False(t, exists, "row %d is covered by multiple chunks", value)
-			seen[value] = struct{}{}
-		}
-		require.NoError(t, rows.Err())
-		require.NoError(t, rows.Close())
+		func() {
+			where, args := chunkRange.ToString("")
+			rows, err := db.QueryContext(ctx, "SELECT a FROM bucket_test.test WHERE "+where, args...)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, rows.Close()) }()
+			for rows.Next() {
+				var value int
+				require.NoError(t, rows.Scan(&value))
+				_, exists := seen[value]
+				require.False(t, exists, "row %d is covered by multiple chunks", value)
+				seen[value] = struct{}{}
+			}
+			require.NoError(t, rows.Err())
+		}()
 	}
 
 	require.Positive(t, chunkCount)

@@ -60,7 +60,7 @@ func TestGetBucketsInfoWithMockStore(t *testing.T) {
 	for _, indexName := range []string{"PRIMARY", "idx_b"} {
 		indexInfo := tableInfo.FindIndexByName(strings.ToLower(indexName))
 		require.NotNil(t, indexInfo)
-		expectedCounts := getCumulativeCounts(t, ctx, db, tableInfo.ID, 1, indexInfo.ID)
+		expectedCounts := getCumulativeCounts(ctx, t, db, tableInfo.ID, 1, indexInfo.ID)
 		require.Len(t, expectedCounts, 5)
 		require.Equal(t, int64(320), expectedCounts[len(expectedCounts)-1])
 
@@ -112,7 +112,7 @@ func TestGetBucketsInfoForIntegerPrimaryKey(t *testing.T) {
 		require.NoError(t, db.Close())
 	})
 
-	expectedCounts := getCumulativeCounts(t, ctx, db, tableInfo.ID, 0, primaryKeyColumn.ID)
+	expectedCounts := getCumulativeCounts(ctx, t, db, tableInfo.ID, 0, primaryKeyColumn.ID)
 	require.Len(t, expectedCounts, 5)
 	require.Equal(t, int64(320), expectedCounts[len(expectedCounts)-1])
 
@@ -184,7 +184,7 @@ func TestGetBucketsInfoForPartitionTable(t *testing.T) {
 			require.NoError(t, err)
 			require.Positive(t, partitionBucketCount)
 
-			expectedCounts := getCumulativeCounts(t, ctx, db, tableInfo.ID, 1, tableInfo.Indices[0].ID)
+			expectedCounts := getCumulativeCounts(ctx, t, db, tableInfo.ID, 1, tableInfo.Indices[0].ID)
 			buckets, err := GetBucketsInfo(ctx, db, "partition_bucket_test", "test", tableInfo)
 			require.NoError(t, err)
 
@@ -206,8 +206,8 @@ func TestGetBucketsInfoForPartitionTable(t *testing.T) {
 }
 
 func getCumulativeCounts(
-	t *testing.T,
 	ctx context.Context,
+	t *testing.T,
 	db QueryExecutor,
 	tableID int64,
 	isIndex int64,

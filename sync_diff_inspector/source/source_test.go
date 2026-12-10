@@ -1056,7 +1056,7 @@ func TestTiDBTableAnalyzer(t *testing.T) {
 	require.NoError(t, err)
 	require.IsType(t, &splitter.BucketIterator{}, iter)
 	bucketIter := iter.(*splitter.BucketIterator)
-	chunks := requireChunksCoverTable(t, ctx, db, "source_test.test", iter, 320)
+	chunks := requireChunksCoverTable(ctx, t, db, "source_test.test", iter, 320)
 	require.GreaterOrEqual(t, len(chunks), 3)
 	indexID := bucketIter.GetIndexID()
 	iter.Close()
@@ -1133,7 +1133,7 @@ func TestTiDBTableAnalyzerForPartitionTable(t *testing.T) {
 			iter, err := analyzer.AnalyzeSplitter(ctx, tableDiff, nil)
 			require.NoError(t, err)
 			require.IsType(t, testCase.expectedIterator, iter)
-			requireChunksCoverTable(t, ctx, db, "partition_source_test.test", iter, 320)
+			requireChunksCoverTable(ctx, t, db, "partition_source_test.test", iter, 320)
 			iter.Close()
 		})
 	}
@@ -1145,8 +1145,8 @@ type sourceTestRow struct {
 }
 
 func requireChunksCoverTable(
-	t *testing.T,
 	ctx context.Context,
+	t *testing.T,
 	db *sql.DB,
 	qualifiedTable string,
 	iter splitter.ChunkIterator,
@@ -1164,18 +1164,20 @@ func requireChunksCoverTable(
 		}
 		chunks = append(chunks, chunkRange)
 
-		where, args := chunkRange.ToString("")
-		rows, err := db.QueryContext(ctx, "SELECT a, b FROM "+qualifiedTable+" WHERE "+where, args...)
-		require.NoError(t, err)
-		for rows.Next() {
-			var row sourceTestRow
-			require.NoError(t, rows.Scan(&row.a, &row.b))
-			_, exists := seen[row]
-			require.False(t, exists, "row (%d, %s) is covered by multiple chunks", row.a, row.b)
-			seen[row] = struct{}{}
-		}
-		require.NoError(t, rows.Err())
-		require.NoError(t, rows.Close())
+		func() {
+			where, args := chunkRange.ToString("")
+			rows, err := db.QueryContext(ctx, "SELECT a, b FROM "+qualifiedTable+" WHERE "+where, args...)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, rows.Close()) }()
+			for rows.Next() {
+				var row sourceTestRow
+				require.NoError(t, rows.Scan(&row.a, &row.b))
+				_, exists := seen[row]
+				require.False(t, exists, "row (%d, %s) is covered by multiple chunks", row.a, row.b)
+				seen[row] = struct{}{}
+			}
+			require.NoError(t, rows.Err())
+		}()
 	}
 
 	require.NotEmpty(t, chunks)
