@@ -7,7 +7,7 @@
 	build_mysql_integration_test_images clean_integration_test_images \
 	dm dm-master dm-worker dmctl dm-syncer dm_coverage \
 	sync-diff-inspector \
-	engine tiflow tiflow-demo tiflow-chaos-case engine_image help \
+	help \
 	format-makefiles check-makefiles oauth2_server prepare_test_binaries
 
 
@@ -37,7 +37,6 @@ SHELL := /usr/bin/env bash
 
 TEST_DIR := /tmp/tidb_cdc_test
 DM_TEST_DIR := /tmp/dm_test
-ENGINE_TEST_DIR := /tmp/engine_test
 
 GO       := GO111MODULE=on go
 ifeq (${CDC_ENABLE_VENDOR}, 1)
@@ -81,17 +80,12 @@ GOTESTNORACE := CGO_ENABLED=1 $(GO) test -p $(P)
 
 CDC_PKG := github.com/pingcap/tiflow
 DM_PKG := github.com/pingcap/tiflow/dm
-ENGINE_PKG := github.com/pingcap/tiflow/engine
 PACKAGE_LIST := go list ./... | grep -vE 'vendor|proto|tiflow/tests|integration|testing_utils|pb|pbmock|tiflow/bin'
-PACKAGE_LIST_WITHOUT_DM_ENGINE := $(PACKAGE_LIST) | grep -vE 'github.com/pingcap/tiflow/cmd|github.com/pingcap/tiflow/dm|github.com/pingcap/tiflow/engine'
+PACKAGE_LIST_WITHOUT_DM := $(PACKAGE_LIST) | grep -vE 'github.com/pingcap/tiflow/cmd|github.com/pingcap/tiflow/dm'
 DM_PACKAGE_LIST := go list github.com/pingcap/tiflow/dm/... | grep -vE 'pb|pbmock'
 PACKAGES := $$($(PACKAGE_LIST))
-PACKAGES_TICDC := $$($(PACKAGE_LIST_WITHOUT_DM_ENGINE))
+PACKAGES_TICDC := $$($(PACKAGE_LIST_WITHOUT_DM))
 DM_PACKAGES := $$($(DM_PACKAGE_LIST))
-# NOTE: ignore engine/framework because of a race in testify. See #9619
-# ENGINE_PACKAGE_LIST := go list github.com/pingcap/tiflow/engine/... | grep -vE 'pb|proto|engine/test/e2e'
-ENGINE_PACKAGE_LIST := go list github.com/pingcap/tiflow/engine/... | grep -vE "pb|proto|engine/test/e2e|engine/framework$$"
-ENGINE_PACKAGES := $$($(ENGINE_PACKAGE_LIST))
 FILES := $$(find . -name '*.go' -type f | grep -vE 'vendor|_gen|proto|pb\.go|pb\.gw\.go|_mock.go')
 TEST_FILES := $$(find . -name '*_test.go' -type f | grep -vE 'vendor|kv_gen|integration|testing_utils')
 TEST_FILES_WITHOUT_DM := $$(find . -name '*_test.go' -type f | grep -vE 'vendor|kv_gen|integration|testing_utils|^\./dm')
@@ -125,7 +119,6 @@ LDFLAGS += -X "$(CDC_PKG)/pkg/version.GitBranch=$(GITBRANCH)"
 LDFLAGS += -X "github.com/pingcap/tidb/pkg/parser/mysql.TiDBReleaseVersion=$(RELEASE_VERSION)"
 
 include tools/Makefile
-include Makefile.engine
 
 default: build buildsucc
 
@@ -136,9 +129,9 @@ all: dev install
 
 dev: check test
 
-test: unit_test dm_unit_test engine_unit_test
+test: unit_test dm_unit_test
 
-build: cdc dm engine sync-diff-inspector
+build: cdc dm sync-diff-inspector
 
 check-makefiles: ## Check the makefiles format. Please run this target after the changes are committed.
 check-makefiles: format-makefiles
@@ -325,9 +318,7 @@ go-generate: tools/bin/msgp tools/bin/stringer tools/bin/mockery
 
 generate-protobuf: ## Generate code from protobuf files.
 generate-protobuf: tools/bin/protoc tools/bin/protoc-gen-gogofaster \
-	tools/bin/protoc-gen-go tools/bin/protoc-gen-go-grpc \
-	tools/bin/protoc-gen-grpc-gateway tools/bin/protoc-gen-grpc-gateway-v2 \
-	tools/bin/protoc-gen-openapiv2
+	tools/bin/protoc-gen-grpc-gateway
 	@echo "generate-protobuf"
 	./scripts/generate-protobuf.sh
 
@@ -347,12 +338,12 @@ check-static: tools/bin/golangci-lint
 
 check: check-copyright generate_mock go-generate fmt tidy terror_check errdoc \
 	check-merge-conflicts check-ticdc-dashboard check-diff-line-width check-makefiles \
-	check_cdc_integration_test check_dm_integration_test check_engine_integration_test
+	check_cdc_integration_test check_dm_integration_test
 	@git --no-pager diff --exit-code || (echo "Please add changed files!" && false)
 
 fast_check: check-copyright fmt check-static tidy terror_check errdoc \
 	check-merge-conflicts check-ticdc-dashboard check-diff-line-width swagger-spec check-makefiles \
-	check_cdc_integration_test check_dm_integration_test check_engine_integration_test
+	check_cdc_integration_test check_dm_integration_test
 	@git --no-pager diff --exit-code || (echo "Please add changed files!" && false)
 
 integration_test_coverage: tools/bin/gocovmerge tools/bin/goveralls
@@ -553,65 +544,11 @@ failpoint-enable: check_failpoint_ctl
 failpoint-disable: check_failpoint_ctl
 	$(FAILPOINT_DISABLE)
 
-engine: tiflow
-
-tiflow:
-	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/tiflow ./cmd/tiflow/main.go
-
-tiflow-demo:
-	@echo "this demo is deprecated, will be removed in next version"
-
-tiflow-chaos-case:
-	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/tiflow-chaos-case ./engine/chaos/cases
-
-engine_unit_test: check_failpoint_ctl
-	$(call run_engine_unit_test,$(ENGINE_PACKAGES))
-
-engine_integration_test: check_third_party_binary_for_engine sync-diff-inspector
-	mkdir -p /tmp/tiflow_engine_test || true
-	./engine/test/integration_tests/run.sh "$(CASE)" "$(START_AT)" 2>&1 | tee /tmp/tiflow_engine_test/engine_it.log
-	./engine/test/utils/check_log.sh
-
-check_third_party_binary_for_engine:
-	@which bash || (echo "bash not found in ${PATH}"; exit 1)
-	@which docker || (echo "docker not found in ${PATH}"; exit 1)
-	@which go || (echo "go not found in ${PATH}"; exit 1)
-	@which mysql || (echo "mysql not found in ${PATH}"; exit 1)
-	@which jq || (echo "jq not found in ${PATH}"; exit 1)
-	@which mc || (echo "mc not found in ${PATH}, you can use 'make bin/mc' and move bin/mc to ${PATH}"; exit 1)
-
-check_engine_integration_test:
-	./engine/test/utils/check_case.sh
-	./engine/test/integration_tests/run_group.sh "check others"
-
 check_dm_integration_test:
 	./dm/tests/run_group.sh "check others"
 
 check_cdc_integration_test:
 	./tests/integration_tests/run_group.sh check "others"
-
-bin/mc:
-	./scripts/download-mc.sh
-
-define run_engine_unit_test
-	@echo "running unit test for packages:" $(1)
-	mkdir -p $(ENGINE_TEST_DIR)
-	$(FAILPOINT_ENABLE)
-	@export log_level=error; \
-	$(GOTEST) -timeout 5m -covermode=atomic -coverprofile="$(ENGINE_TEST_DIR)/cov.unit_test.out" $(1) \
-	|| { $(FAILPOINT_DISABLE); exit 1; }
-	$(FAILPOINT_DISABLE)
-endef
-
-engine_unit_test_in_verify_ci: check_failpoint_ctl tools/bin/gotestsum tools/bin/gocov tools/bin/gocov-xml
-	mkdir -p $(ENGINE_TEST_DIR)
-	$(FAILPOINT_ENABLE)
-	@export log_level=error; \
-	CGO_ENABLED=1 tools/bin/gotestsum --junitfile engine-junit-report.xml -- -v -timeout 5m -p $(P) --race \
-	-covermode=atomic -coverprofile="$(ENGINE_TEST_DIR)/cov.unit_test.out" $(ENGINE_PACKAGES) \
-	|| { $(FAILPOINT_DISABLE); exit 1; }
-	tools/bin/gocov convert "$(ENGINE_TEST_DIR)/cov.unit_test.out" | tools/bin/gocov-xml > engine-coverage.xml
-	$(FAILPOINT_DISABLE)
 
 prepare_test_binaries:
 	./scripts/download-integration-test-binaries.sh "$(branch)" "$(community)" "$(ver)" "$(os)" "$(arch)"

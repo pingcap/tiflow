@@ -43,7 +43,6 @@ import (
 	"github.com/pingcap/tiflow/dm/pkg/utils"
 	bf "github.com/pingcap/tiflow/pkg/binlog-filter"
 	"github.com/pingcap/tiflow/pkg/column-mapping"
-	"github.com/pingcap/tiflow/pkg/promutil"
 	"github.com/pingcap/tiflow/pkg/version"
 	"go.uber.org/atomic"
 	"go.uber.org/zap"
@@ -182,11 +181,9 @@ type SubTaskConfig struct {
 		AsyncCheckpointFlush bool `yaml:"async-checkpoint-flush" toml:"async-checkpoint-flush" json:"async-checkpoint-flush"`
 	} `yaml:"experimental" toml:"experimental" json:"experimental"`
 
-	// members below are injected by dataflow engine
-	ExtStorage      storeapi.Storage `toml:"-" json:"-"`
-	MetricsFactory  promutil.Factory `toml:"-" json:"-"`
-	FrameworkLogger *zap.Logger      `toml:"-" json:"-"`
-	// members below are injected by dataflow engine
+	// ExtStorage optionally supplies dump-file storage.
+	ExtStorage storeapi.Storage `toml:"-" json:"-"`
+
 	// UUID should be unique in one go runtime.
 	// IOTotalBytes is used build TCPConnWithIOCounter and UUID is used to as a
 	// key to let MySQL driver to find the right TCPConnWithIOCounter.

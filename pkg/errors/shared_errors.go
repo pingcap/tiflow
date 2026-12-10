@@ -1,0 +1,34 @@
+// Copyright 2022 PingCAP, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package errors
+
+import (
+	"github.com/pingcap/errors"
+)
+
+// Shared errors retain their historical RFC codes for compatibility.
+var (
+	ErrUnknown = errors.Normalize(
+		"unknown error",
+		errors.RFCCodeText("DFLOW:ErrUnknown"),
+	)
+	ErrEtcdAPIError = errors.Normalize(
+		"etcd api returns error",
+		errors.RFCCodeText("DFLOW:ErrEtcdAPIError"),
+	)
+	ErrFailToCreateExternalStorage = errors.Normalize(
+		"failed to create external storage",
+		errors.RFCCodeText("DFLOW:ErrFailToCreateExternalStorage"),
+	)
+)
