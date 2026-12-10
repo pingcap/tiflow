@@ -85,27 +85,39 @@ func (c *ClientAuth) StoreToDefaultPath() error {
 	}
 
 	filename := filepath.Join(homeDir, defaultCrendentialConfigFile)
-	err = os.MkdirAll(filepath.Dir(filename), os.ModePerm)
+	return c.storeToPath(filename)
+}
+
+func (c *ClientAuth) storeToPath(filename string) error {
+	dir := filepath.Dir(filename)
+	err := os.MkdirAll(dir, 0o700)
 	if err != nil {
-		msg := fmt.Sprintf("failed to create directory for creandential file <%s>", filename)
-		return fmt.Errorf("%s: %w", msg, err)
+		return errors.WrapError(errors.ErrUnexpected, err, "failed to create credential directory")
 	}
-	file, err := os.Create(filename)
+	// MkdirAll and OpenFile do not change permissions on existing paths.
+	if err = os.Chmod(dir, 0o700); err != nil {
+		return errors.WrapError(errors.ErrUnexpected, err, "failed to secure credential directory")
+	}
+	file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
-		msg := fmt.Sprintf("failed to create creandential file <%s>", filename)
-		return fmt.Errorf("%s: %w", msg, err)
+		return errors.WrapError(errors.ErrUnexpected, err, "failed to open credential file")
+	}
+	defer file.Close()
+	if err = file.Chmod(0o600); err != nil {
+		return errors.WrapError(errors.ErrUnexpected, err, "failed to secure credential file")
+	}
+	if err = file.Truncate(0); err != nil {
+		return errors.WrapError(errors.ErrUnexpected, err, "failed to truncate credential file")
 	}
 
 	err = toml.NewEncoder(file).Encode(c)
 	if err != nil {
-		msg := fmt.Sprintf("failed to encode client authentication to creandential file <%s>", filename)
-		return fmt.Errorf("%s: %w", msg, err)
+		return errors.WrapError(errors.ErrEncodeFailed, err)
 	}
 
 	err = file.Close()
 	if err != nil {
-		msg := fmt.Sprintf("failed to store client authentication to creandential file <%s>", filename)
-		return fmt.Errorf("%s: %w", msg, err)
+		return errors.WrapError(errors.ErrUnexpected, err, "failed to close credential file")
 	}
 	return nil
 }
