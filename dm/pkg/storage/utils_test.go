@@ -428,6 +428,17 @@ func TestRemoveAllLocalDirectoryGuard(t *testing.T) {
 		_, err := os.Stat(file)
 		require.True(t, os.IsNotExist(err))
 	}
+	t.Chdir(t.TempDir())
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	marker := filepath.Join(cwd, "keep")
+	require.NoError(t, os.WriteFile(marker, []byte("keep"), 0o600))
+	for _, dir := range []string{cwd, cwd + "/.", "FILE://" + cwd, "LoCaL://" + cwd} {
+		require.Error(t, RemoveAll(ctx, dir, nil), dir)
+		content, err := os.ReadFile(marker)
+		require.NoError(t, err)
+		require.Equal(t, "keep", string(content))
+	}
 	t.Chdir("/")
 	require.Error(t, RemoveAll(ctx, "etc", nil))
 }

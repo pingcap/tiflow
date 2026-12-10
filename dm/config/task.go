@@ -347,7 +347,8 @@ func validateLoaderDir(dir string) error {
 	}
 	// Preserve validation of other URI schemes in the existing storage path.
 	// Only file/local URLs need decoding for this filesystem safeguard.
-	if strings.HasPrefix(dir, "file:") || strings.HasPrefix(dir, "local:") {
+	scheme, _, _ := strings.Cut(dir, ":")
+	if strings.EqualFold(scheme, "file") || strings.EqualFold(scheme, "local") {
 		u, err := objstore.ParseRawURL(dir)
 		if err != nil {
 			return err
@@ -367,6 +368,13 @@ func validateLoaderDir(dir string) error {
 	clean, err := filepath.Abs(dir)
 	if err != nil {
 		return err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if clean == cwd {
+		return errors.Errorf("invalid loader.dir %q: must not point to the current directory", dir)
 	}
 	if clean == string(filepath.Separator) || filepath.Dir(clean) == string(filepath.Separator) {
 		return errors.Errorf("invalid loader.dir %q: use a dedicated subdirectory instead of the filesystem root or a top-level directory", dir)

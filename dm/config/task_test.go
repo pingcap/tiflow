@@ -1282,6 +1282,17 @@ func TestValidateLoaderDir(t *testing.T) {
 	cfg = &LoaderConfig{Dir: "s3://bucket/path"}
 	require.NoError(t, cfg.adjust())
 
+	t.Chdir(t.TempDir())
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	for _, dir := range []string{cwd, cwd + "/.", "FILE://" + cwd, "LoCaL://" + cwd} {
+		require.Error(t, validateLoaderDir(dir), dir)
+	}
+	require.NoError(t, validateLoaderDir(cwd+"/dump"))
+	for _, dir := range []string{"FILE:///etc", "LOCAL:///etc", "FiLe:///"} {
+		require.Error(t, validateLoaderDir(dir), dir)
+	}
+	require.NoError(t, validateLoaderDir("FILE://"+cwd+"/dump"))
 	t.Chdir("/")
 	require.Error(t, validateLoaderDir("etc"))
 	require.NoError(t, validateLoaderDir("tmp/dump"))

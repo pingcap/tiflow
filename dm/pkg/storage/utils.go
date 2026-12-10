@@ -155,6 +155,13 @@ func validateLocalRemoveDir(dir string) error {
 	if err != nil {
 		return err
 	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if clean == cwd {
+		return perrors.Errorf("refuse to remove %q: it points to the current directory", dir)
+	}
 	if clean == string(filepath.Separator) || filepath.Dir(clean) == string(filepath.Separator) {
 		return perrors.Errorf("refuse to remove %q: use a dedicated subdirectory instead of the filesystem root or a top-level directory", dir)
 	}
