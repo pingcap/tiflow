@@ -353,21 +353,30 @@ func checkRelayDirPurgeable(dir string) error {
 	if filepath.Dir(clean) == string(filepath.Separator) {
 		return errors.Errorf("refuse to purge relay dir %q: use a dedicated subdirectory instead of a top-level directory", clean)
 	}
-	if strings.Contains(dir, ".."+string(filepath.Separator)) {
-		return errors.Errorf("refuse to purge relay dir %q: it contains a parent directory reference", dir)
-	}
-	fi, err := os.Lstat(clean)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
+	for _, component := range strings.Split(dir, string(filepath.Separator)) {
+		if component == ".." {
+			return errors.Errorf("refuse to purge relay dir %q: it contains a parent directory reference", dir)
 		}
-		return err
 	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		return errors.Errorf("refuse to purge relay dir %q: it is a symlink", clean)
-	}
-	if !fi.IsDir() {
-		return errors.Errorf("refuse to purge relay dir %q: it is not a directory", clean)
+	// Check every component: Lstat on only the final directory still follows
+	// ancestor symlinks (for example /proc/self/root/etc).
+	for current := clean; ; current = filepath.Dir(current) {
+		fi, err := os.Lstat(current)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				return err
+			}
+		} else {
+			if fi.Mode()&os.ModeSymlink != 0 {
+				return errors.Errorf("refuse to purge relay dir %q: component %q is a symlink", dir, current)
+			}
+			if !fi.IsDir() {
+				return errors.Errorf("refuse to purge relay dir %q: component %q is not a directory", dir, current)
+			}
+		}
+		if current == filepath.Dir(current) {
+			break
+		}
 	}
 	return nil
 }

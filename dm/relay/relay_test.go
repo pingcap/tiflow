@@ -976,6 +976,24 @@ func (t *testRelaySuite) TestCheckRelayDirPurgeable(c *check.C) {
 	c.Assert(os.Symlink(dir, link), check.IsNil)
 	c.Assert(checkRelayDirPurgeable(link), check.NotNil)
 
+	child := filepath.Join(dir, "source-a")
+	c.Assert(os.Mkdir(child, 0o700), check.IsNil)
+	sibling := filepath.Join(dir, "source-b")
+	c.Assert(os.WriteFile(sibling, []byte("keep"), 0o600), check.IsNil)
+	for _, unsafe := range []string{
+		child + string(filepath.Separator) + "..",
+		filepath.Join(link, "source-a"),
+		filepath.Join(link, "missing"),
+	} {
+		c.Assert(checkRelayDirPurgeable(unsafe), check.NotNil)
+		r := NewRelay(&Config{RelayDir: unsafe})
+		c.Assert(r.PurgeRelayDir(), check.NotNil)
+		content, err := os.ReadFile(sibling)
+		c.Assert(err, check.IsNil)
+		c.Assert(string(content), check.Equals, "keep")
+	}
+	c.Assert(checkRelayDirPurgeable(child), check.IsNil)
+
 	// a regular file is not a relay dir
 	file := filepath.Join(c.MkDir(), "relay.meta")
 	c.Assert(os.WriteFile(file, []byte("{}"), 0o600), check.IsNil)
