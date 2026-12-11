@@ -20,6 +20,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"github.com/coreos/go-semver/semver"
 	"github.com/docker/go-units"
 	"github.com/dustin/go-humanize"
+	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/lightning/config"
 	"github.com/pingcap/tidb/pkg/objstore"
 	"github.com/pingcap/tidb/pkg/parser"
@@ -335,7 +337,55 @@ func (m *LoaderConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	return nil
 }
 
+// validateLoaderDir rejects a loader.dir that must not become a recursive
+// deletion root. The dir comes from the task config, which can be submitted by
+// any caller that can reach dm-master, and the dump/loader cleanup removes the
+// directory recursively on the dm-worker host.
+func validateLoaderDir(dir string) error {
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	// Preserve validation of other URI schemes in the existing storage path.
+	// Only file/local URLs need decoding for this filesystem safeguard.
+	scheme, _, _ := strings.Cut(dir, ":")
+	if strings.EqualFold(scheme, "file") || strings.EqualFold(scheme, "local") {
+		u, err := objstore.ParseRawURL(dir)
+		if err != nil {
+			return err
+		}
+		dir = u.Path
+	} else if strings.Contains(dir, "://") {
+		return nil
+	}
+	for _, component := range strings.Split(dir, string(filepath.Separator)) {
+		if component == ".." {
+			return errors.Errorf("invalid loader.dir %q: must not contain a parent directory reference", dir)
+		}
+	}
+	if filepath.Clean(dir) == "." {
+		return errors.Errorf("invalid loader.dir %q: must not point to the current directory", dir)
+	}
+	clean, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if clean == cwd {
+		return errors.Errorf("invalid loader.dir %q: must not point to the current directory", dir)
+	}
+	if clean == string(filepath.Separator) || filepath.Dir(clean) == string(filepath.Separator) {
+		return errors.Errorf("invalid loader.dir %q: use a dedicated subdirectory instead of the filesystem root or a top-level directory", dir)
+	}
+	return nil
+}
+
 func (m *LoaderConfig) adjust() error {
+	if err := validateLoaderDir(m.Dir); err != nil {
+		return err
+	}
 	if m.ImportMode == "" {
 		m.ImportMode = LoadModeLogical
 	}

@@ -137,16 +137,63 @@ func CollectDirFiles(ctx context.Context, dir string, storage storeapi.Storage) 
 	return files, err
 }
 
+// validateLocalRemoveDir refuses to treat the filesystem root or a top-level
+// directory as a recursive deletion root.
+func validateLocalRemoveDir(dir string) error {
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	for _, component := range strings.Split(dir, string(filepath.Separator)) {
+		if component == ".." {
+			return perrors.Errorf("refuse to remove %q: it contains a parent directory reference", dir)
+		}
+	}
+	if filepath.Clean(dir) == "." {
+		return perrors.Errorf("refuse to remove %q: it points to the current directory", dir)
+	}
+	clean, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if clean == cwd {
+		return perrors.Errorf("refuse to remove %q: it points to the current directory", dir)
+	}
+	if clean == string(filepath.Separator) || filepath.Dir(clean) == string(filepath.Separator) {
+		return perrors.Errorf("refuse to remove %q: use a dedicated subdirectory instead of the filesystem root or a top-level directory", dir)
+	}
+	return nil
+}
+
 // RemoveAll remove files in dir.
 func RemoveAll(ctx context.Context, dir string, storage storeapi.Storage) error {
 	var err error
 	var backend *backuppb.StorageBackend
 	if storage == nil {
-		storage, err = CreateStorage(ctx, dir)
+		backend, err = objstore.ParseBackend(dir, nil)
 		if err != nil {
 			return err
 		}
-		backend, err = objstore.ParseBackend(dir, nil)
+		if local := backend.GetLocal(); local != nil {
+			u, err := objstore.ParseRawURL(dir)
+			if err != nil {
+				return err
+			}
+			rawPath := dir
+			if u.Scheme != "" {
+				rawPath = u.Path
+			}
+			if err = validateLocalRemoveDir(rawPath); err != nil {
+				return err
+			}
+			if err = validateLocalRemoveDir(local.Path); err != nil {
+				return err
+			}
+		}
+		storage, err = objstore.New(ctx, backend, &storeapi.Options{})
 		if err != nil {
 			return err
 		}
