@@ -23,11 +23,18 @@ import (
 
 	"github.com/pingcap/tidb/pkg/meta/model"
 	pmodel "github.com/pingcap/tidb/pkg/parser/model"
+	"github.com/pingcap/tidb/pkg/server"
 	"github.com/pingcap/tidb/pkg/server/tests/servertestkit"
 	"github.com/pingcap/tidb/pkg/testkit"
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/stretchr/testify/require"
 )
+
+func TestMain(m *testing.M) {
+	// The TiDB server signals readiness to servertestkit only in test mode.
+	server.RunInGoTest = true
+	m.Run()
+}
 
 func TestGetBucketsInfoWithMockStore(t *testing.T) {
 	ctx := context.Background()
