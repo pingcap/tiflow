@@ -28,6 +28,8 @@ import (
 	"github.com/pingcap/tidb/pkg/util/dbutil"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/config/dbconfig"
+	"github.com/pingcap/tiflow/dm/pkg/binlog"
+	"github.com/pingcap/tiflow/dm/pkg/binlog/reader"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	tcontext "github.com/pingcap/tiflow/dm/pkg/context"
 	"github.com/pingcap/tiflow/dm/pkg/gtid"
@@ -274,6 +276,11 @@ func (c *BinlogDBChecker) Name() string {
 	return "binlog_do_db/binlog_ignore_db check"
 }
 
+// deriveGTIDSetIdleTimeout is how long deriving the GTID set from a binlog position waits for
+// the next binlog event. No event in this period means that the end of the upstream binlog is
+// reached before the position.
+const deriveGTIDSetIdleTimeout = 15 * time.Second
+
 // MetaPositionChecker checks if meta position for given source database is valid.
 type MetaPositionChecker struct {
 	db         *conn.BaseDB
@@ -365,6 +372,17 @@ func (c *MetaPositionChecker) Check(ctx context.Context) *Result {
 			}
 			return result
 		}
+		if needDeriveGTIDSet(gtidSet, c.meta) {
+			// With only the binlog name and position in meta, syncer derives the GTID set from
+			// them before it starts replication (see Syncer.adjustGlobalPointGTID), so check
+			// the derived GTID set instead of an empty one.
+			gtidSet, err2 = c.deriveGTIDSet(ctx, syncCfg)
+			if err2 != nil {
+				markCheckError(result, err2)
+				result.Instruction = "you should make sure your meta's binlog position is valid and not purged, or set binlog-gtid in meta, and the user has REPLICATION SLAVE privilege"
+				return result
+			}
+		}
 		streamer, err = syncer.StartSyncGTID(gtidSet)
 	} else {
 		streamer, err = syncer.StartSync(mysql.Position{Name: c.meta.BinLogName, Pos: c.meta.BinLogPos})
@@ -391,4 +409,81 @@ func (c *MetaPositionChecker) Check(ctx context.Context) *Result {
 // Name implements the RealChecker interface.
 func (c *MetaPositionChecker) Name() string {
 	return "meta position check"
+}
+
+// needDeriveGTIDSet returns whether the GTID set to check should be derived from the binlog
+// name and position in meta. It uses the same conditions as Syncer.adjustGlobalPointGTID,
+// which does the derivation when a task with GTID enabled starts. The binlog name which
+// DM-master sets for `start-task --start-time` is excluded, because syncer doesn't use meta
+// for such a task.
+func needDeriveGTIDSet(gtidSet mysql.GTIDSet, meta *config.Meta) bool {
+	return gtid.CheckGTIDSetEmpty(gtidSet) &&
+		meta.BinLogName != "" && meta.BinLogName != binlog.FakeBinlogName &&
+		meta.BinLogPos != 4
+}
+
+// deriveGTIDSet gets the GTID set at the binlog name and position in meta from the upstream.
+func (c *MetaPositionChecker) deriveGTIDSet(ctx context.Context, syncCfg replication.BinlogSyncerConfig) (mysql.GTIDSet, error) {
+	// like syncer, remove the relay sub directory suffix which the binlog name may have.
+	pos := binlog.RemoveRelaySubDirSuffix(mysql.Position{Name: c.meta.BinLogName, Pos: c.meta.BinLogPos})
+
+	// use another syncer, which is always closed when the derivation ends.
+	syncer := replication.NewBinlogSyncer(syncCfg)
+	defer syncer.Close()
+	// the GTID set at a position can only be got by reading the binlog file from its beginning.
+	streamer, err := syncer.StartSync(mysql.Position{Name: pos.Name, Pos: 4})
+	if err != nil {
+		return nil, err
+	}
+	return deriveGTIDSetFromStreamer(ctx, streamer, c.db, pos, deriveGTIDSetIdleTimeout)
+}
+
+// deriveGTIDSetFromStreamer gets the GTID set at the binlog position from the streamer, which
+// starts from the beginning of the binlog file, and merges the purged GTID set of the upstream
+// into it. This is what Syncer.adjustGlobalPointGTID does.
+func deriveGTIDSetFromStreamer(
+	ctx context.Context,
+	streamer reader.Streamer,
+	db *conn.BaseDB,
+	pos mysql.Position,
+	idleTimeout time.Duration,
+) (mysql.GTIDSet, error) {
+	gtidSet, err := reader.GetGTIDsForPosFromStreamer(ctx,
+		&singleFileStreamer{Streamer: streamer, binlogName: pos.Name, idleTimeout: idleTimeout}, pos)
+	if err != nil {
+		return nil, err
+	}
+	dbConn, err := db.GetBaseConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer db.CloseConnWithoutErr(dbConn)
+	return conn.AddGSetWithPurged(ctx, gtidSet, dbConn)
+}
+
+// singleFileStreamer is a reader.Streamer which only returns the events of one binlog file. Its
+// GetEvent fails when the upstream rotates to another binlog file, or when no binlog event is
+// received in idleTimeout, which means that the end of the upstream binlog is reached.
+type singleFileStreamer struct {
+	reader.Streamer
+	binlogName  string
+	idleTimeout time.Duration
+}
+
+// GetEvent implements reader.Streamer.
+func (s *singleFileStreamer) GetEvent(ctx context.Context) (*replication.BinlogEvent, error) {
+	ctx2, cancel := context.WithTimeout(ctx, s.idleTimeout)
+	defer cancel()
+	ev, err := s.Streamer.GetEvent(ctx2)
+	if err != nil {
+		if ctx.Err() == nil && ctx2.Err() == context.DeadlineExceeded {
+			return nil, errors.Errorf("no binlog event is received in %s, the binlog position may be beyond the end of the upstream binlog", s.idleTimeout)
+		}
+		return nil, err
+	}
+	// a fake RotateEvent with the name of the current binlog file is sent when the dump starts.
+	if rotateEv, ok := ev.Event.(*replication.RotateEvent); ok && string(rotateEv.NextLogName) != s.binlogName {
+		return nil, errors.Errorf("the end of binlog file %s is reached and the upstream rotates to %s, the binlog position is beyond the end of the binlog file", s.binlogName, rotateEv.NextLogName)
+	}
+	return ev, nil
 }
