@@ -28,7 +28,6 @@ import (
 	"github.com/pingcap/tiflow/dm/pkg/gtid"
 	"github.com/pingcap/tiflow/dm/pkg/schema"
 	"github.com/pingcap/tiflow/dm/syncer/metrics"
-	"github.com/pingcap/tiflow/engine/pkg/promutil"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
@@ -226,7 +225,7 @@ func newSyncerForBinlogMetricsLifecycleTest(
 	cfg.WorkerName = "worker"
 	cfg.Meta = meta
 	cfg.To.Session = map[string]string{"sql_mode": "STRICT_TRANS_TABLES"}
-	cfg.MetricsFactory = promutil.NewPromFactory()
+	cfg.Name = t.Name()
 
 	s := NewSyncer(cfg, nil, nil)
 	s.checkpoint = checkpoint

@@ -35,7 +35,7 @@ import (
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	dutils "github.com/pingcap/tiflow/dm/pkg/dumpling"
 	"github.com/pingcap/tiflow/dm/pkg/log"
-	"github.com/pingcap/tiflow/engine/pkg/promutil"
+	"github.com/pingcap/tiflow/pkg/promutil"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -136,6 +136,8 @@ func (t *testDumplingSuite) TestDefaultConfig(c *check.C) {
 	c.Assert(dumpling.Init(ctx), check.IsNil)
 	c.Assert(dumpling.dumpConfig.StatementSize, check.Not(check.Equals), export.UnspecifiedSize)
 	c.Assert(dumpling.dumpConfig.Rows, check.Not(check.Equals), export.UnspecifiedSize)
+	c.Assert(dumpling.metricProxies, check.Equals, defaultMetricProxies)
+	c.Assert(dumpling.dumpConfig.PromRegistry, check.Equals, prometheus.DefaultGatherer)
 }
 
 func TestCallStatus(t *testing.T) {

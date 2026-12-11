@@ -25,7 +25,6 @@ import (
 	"github.com/pingcap/failpoint"
 	"github.com/pingcap/tidb/dumpling/export"
 	"github.com/pingcap/tidb/pkg/objstore"
-	tidbpromutil "github.com/pingcap/tidb/pkg/util/promutil"
 	filter "github.com/pingcap/tidb/pkg/util/table-filter"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/pb"
@@ -39,7 +38,7 @@ import (
 	"github.com/pingcap/tiflow/dm/pkg/terror"
 	"github.com/pingcap/tiflow/dm/pkg/utils"
 	"github.com/pingcap/tiflow/dm/unit"
-	"github.com/pingcap/tiflow/engine/pkg/promutil"
+	"github.com/pingcap/tiflow/pkg/promutil"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/atomic"
 	"go.uber.org/zap"
@@ -61,9 +60,6 @@ type Dumpling struct {
 // NewDumpling creates a new Dumpling.
 func NewDumpling(cfg *config.SubTaskConfig) *Dumpling {
 	logger := log.L()
-	if cfg.FrameworkLogger != nil {
-		logger = log.Logger{Logger: cfg.FrameworkLogger}
-	}
 	m := &Dumpling{
 		cfg:    cfg,
 		logger: logger.WithFields(zap.String("task", cfg.Name), zap.String("unit", "dump")),
@@ -77,38 +73,15 @@ func (m *Dumpling) Init(ctx context.Context) error {
 	if m.dumpConfig, err = m.constructArgs(ctx); err != nil {
 		return err
 	}
-	if m.cfg.MetricsFactory != nil {
-		// this branch means dataflow engine has set a Factory, the Factory itself
-		// will register and deregister metrics, so we must use NoopRegistry
-		// to avoid duplicated registration.
-		m.metricProxies = &metricProxies{}
-		m.metricProxies.dumplingExitWithErrorCounter = m.cfg.MetricsFactory.NewCounterVec(
-			prometheus.CounterOpts{
-				Namespace: "dm",
-				Subsystem: "dumpling",
-				Name:      "exit_with_error_count",
-				Help:      "counter for dumpling exit with error",
-			}, []string{"task", "source_id", "resumable_err"},
-		)
-		m.dumpConfig.PromFactory = promutil.NewWrappingFactory(
-			m.cfg.MetricsFactory,
-			"",
-			prometheus.Labels{
-				"task": m.cfg.Name, "source_id": m.cfg.SourceID,
-			},
-		)
-		m.dumpConfig.PromRegistry = tidbpromutil.NewNoopRegistry()
-	} else {
-		m.metricProxies = defaultMetricProxies
-		m.dumpConfig.PromFactory = promutil.NewWrappingFactory(
-			promutil.NewPromFactory(),
-			"",
-			prometheus.Labels{
-				"task": m.cfg.Name, "source_id": m.cfg.SourceID,
-			},
-		)
-		m.dumpConfig.PromRegistry = prometheus.DefaultGatherer.(prometheus.Registerer)
-	}
+	m.metricProxies = defaultMetricProxies
+	m.dumpConfig.PromFactory = promutil.NewWrappingFactory(
+		promutil.NewPromFactory(),
+		"",
+		prometheus.Labels{
+			"task": m.cfg.Name, "source_id": m.cfg.SourceID,
+		},
+	)
+	m.dumpConfig.PromRegistry = prometheus.DefaultGatherer.(prometheus.Registerer)
 
 	m.logger.Info("create dumpling", zap.Stringer("config", m.dumpConfig))
 	return nil

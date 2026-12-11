@@ -75,7 +75,7 @@ Improve documentation.
 The format can be described more formally as follows:
 
 ```
-<subsystem>(ticdc|dm|engine|all): <what changed>
+<subsystem>(ticdc|dm|all): <what changed>
 <BLANK LINE>
 <why this change was made>
 <BLANK LINE>
@@ -88,7 +88,6 @@ The first line is the subject and should be no longer than 70 characters, the se
 - If the change affects many subsystems, use ```*``` instead, like ```*:```.
 - If the change affects only TiCDC, use ```<subsystem>(ticdc):```.
 - If the change affects only DM, use ```<subsystem>(dm):```.
-- If the change affects only the dataflow engine, use ```<subsystem>(engine):```.
 - If the change involves code that is used by all products, use ```<subsystem>(all):```.
 
 For the why part, if no specific reason for the change, you can use one of some generic reasons like "Improve documentation.", "Improve performance.", "Improve robustness.", "Improve test coverage."
