@@ -112,7 +112,7 @@ mkdir -p $OUT_DIR
 export GO_FAILPOINTS="github.com/pingcap/tiflow/sync_diff_inspector/splitter/check-one-chunk=return();\
 github.com/pingcap/tiflow/sync_diff_inspector/splitter/print-chunk-info=return();\
 github.com/pingcap/tiflow/sync_diff_inspector/diff/wait-for-checkpoint=return()"
-sync_diff_inspector --config=./config.toml >$OUT_DIR/checkpoint_diff.output
+sync_diff_inspector --redact-info-log=false --config=./config.toml >$OUT_DIR/checkpoint_diff.output
 check_contains "check pass!!!" $OUT_DIR/sync_diff.log
 check_contains "choose limit splitter" $OUT_DIR/sync_diff.log
 # Save the last chunk's info to verify continuation.
@@ -138,7 +138,7 @@ echo $bucket_index_right
 
 rm -f $OUT_DIR/sync_diff.log
 export GO_FAILPOINTS="github.com/pingcap/tiflow/sync_diff_inspector/splitter/print-chunk-info=return()"
-sync_diff_inspector --config=./config.toml >$OUT_DIR/checkpoint_diff.output
+sync_diff_inspector --redact-info-log=false --config=./config.toml >$OUT_DIR/checkpoint_diff.output
 first_chunk_info=$(grep 'print-chunk-info' $OUT_DIR/sync_diff.log | awk -F 'lowerBounds=' '{print $2}' | sed 's/[]["]//g' | sort -n | awk 'NR==1')
 echo $first_chunk_info | awk -F '=' '{print $1}' >$OUT_DIR/first_chunk_bound
 cat $OUT_DIR/first_chunk_bound
