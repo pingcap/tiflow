@@ -49,9 +49,8 @@ type clock struct {
 	}
 	updateInterval time.Duration
 	cancel         context.CancelFunc
-	// stopCh is closed when Run exits to unblock Stop callers; unbuffered because it is only closed, never sent to.
-	stopCh  chan struct{}
-	stopped bool
+	// stopCh is closed when Run exits, or by Stop if Run was never started.
+	stopCh chan struct{}
 }
 
 // NewClock return a new clock
@@ -73,7 +72,13 @@ func NewClock(ctx context.Context, pdClient pd.Client) (*clock, error) {
 // Run gets time from pd periodically.
 func (c *clock) Run(ctx context.Context) {
 	c.mu.Lock()
-	if c.stopped || c.cancel != nil {
+	select {
+	case <-c.stopCh:
+		c.mu.Unlock()
+		return
+	default:
+	}
+	if c.cancel != nil {
 		c.mu.Unlock()
 		return
 	}
@@ -125,14 +130,20 @@ func (c *clock) CurrentTime() time.Time {
 // Stop clock.
 func (c *clock) Stop() {
 	c.mu.Lock()
-	c.stopped = true
 	cancel := c.cancel
+	if cancel == nil {
+		select {
+		case <-c.stopCh:
+		default:
+			close(c.stopCh)
+		}
+	}
 	c.mu.Unlock()
 
 	if cancel != nil {
 		cancel()
-		<-c.stopCh
 	}
+	<-c.stopCh
 }
 
 type clock4Test struct{}
