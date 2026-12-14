@@ -63,7 +63,6 @@ func isFatalInitError(err error) bool {
 		cerror.ErrVersionIncompatible,
 		cerror.ErrNewSemVersion,
 		cerror.ErrToTLSConfigFailed,
-		cerror.ErrInvalidServerOption,
 	} {
 		if e.Equal(err) || (hasCode && rfcCode == e.RFCCode()) {
 			return true

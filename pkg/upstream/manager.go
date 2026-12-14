@@ -114,7 +114,6 @@ func (m *Manager) AddDefaultUpstream(
 		clock:             clock.New(),
 	}
 	if err := m.initUpstreamFunc(m.ctx, up, m.captureCfg); err != nil {
-		up.err.Store(err)
 		up.Close()
 		return nil, err
 	}

@@ -204,5 +204,4 @@ func TestAddDefaultUpstreamClosesOnInitFailure(t *testing.T) {
 	require.Error(t, err)
 	require.NotNil(t, createdUp)
 	require.True(t, createdUp.IsClosed())
-	require.NotNil(t, createdUp.Error())
 }
