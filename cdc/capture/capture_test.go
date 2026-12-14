@@ -15,18 +15,25 @@ package capture
 
 import (
 	"context"
+	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/golang/mock/gomock"
+	"github.com/pingcap/errors"
 	"github.com/pingcap/tiflow/cdc/model"
 	mock_owner "github.com/pingcap/tiflow/cdc/owner/mock"
 	mock_processor "github.com/pingcap/tiflow/cdc/processor/mock"
 	"github.com/pingcap/tiflow/cdc/vars"
 	"github.com/pingcap/tiflow/pkg/config"
+	cerror "github.com/pingcap/tiflow/pkg/errors"
 	"github.com/pingcap/tiflow/pkg/etcd"
 	mock_etcd "github.com/pingcap/tiflow/pkg/etcd/mock"
+	"github.com/pingcap/tiflow/pkg/migrate"
+	"github.com/pingcap/tiflow/pkg/p2p"
+	"github.com/pingcap/tiflow/pkg/security"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/etcd/client/pkg/v3/logutil"
@@ -245,4 +252,157 @@ func TestCampaignLiveness(t *testing.T) {
 	require.True(t, me.resignFlag)
 
 	wg.Wait()
+}
+
+func TestIsFatalInitError(t *testing.T) {
+	t.Parallel()
+
+	tsoErr := errors.New("rpc error: code = Unknown desc = [PD:tso:ErrGenerateTimestamp]generate timestamp failed, requested pd is not leader of cluster")
+	require.False(t, isFatalInitError(tsoErr))
+	require.False(t, isFatalInitError(cerror.WrapError(cerror.ErrNewStore, tsoErr)))
+	require.False(t, isFatalInitError(cerror.ErrReachMaxTry.Wrap(tsoErr)))
+	require.False(t, isFatalInitError(cerror.WrapError(cerror.ErrPDEtcdAPIError, tsoErr)))
+	require.False(t, isFatalInitError(cerror.WrapError(cerror.ErrCaptureRegister, tsoErr)))
+
+	require.True(t, isFatalInitError(cerror.ErrVersionIncompatible.GenWithStackByArgs("test")))
+	require.True(t, isFatalInitError(cerror.ErrReachMaxTry.Wrap(cerror.ErrVersionIncompatible.GenWithStackByArgs("test"))))
+	require.True(t, isFatalInitError(cerror.WrapError(cerror.ErrToTLSConfigFailed, os.ErrNotExist)))
+	require.True(t, isFatalInitError(cerror.ErrInvalidServerOption.GenWithStack("invalid")))
+	require.True(t, isFatalInitError(cerror.WrapError(cerror.ErrNewSemVersion, errors.New("bad semver"))))
+}
+
+type stubLeaseEtcdClient struct {
+	etcd.CDCEtcdClient
+	clientv3.Lease
+	cli    *clientv3.Client
+	calls  atomic.Int64
+	errFn  func() error
+	called chan struct{}
+}
+
+func newStubLeaseEtcdClient(t *testing.T, called chan struct{}, errFn func() error) *stubLeaseEtcdClient {
+	t.Helper()
+	cli, err := clientv3.New(clientv3.Config{
+		Endpoints: []string{"127.0.0.1:0"},
+		Context:   t.Context(),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = cli.Close()
+	})
+	stub := &stubLeaseEtcdClient{
+		cli:    cli,
+		called: called,
+		errFn:  errFn,
+	}
+	cli.Lease = stub
+	return stub
+}
+
+func (m *stubLeaseEtcdClient) GetEtcdClient() *etcd.Client {
+	return etcd.Wrap(m.cli, map[string]prometheus.Counter{})
+}
+
+func (m *stubLeaseEtcdClient) Grant(_ context.Context, _ int64) (*clientv3.LeaseGrantResponse, error) {
+	return &clientv3.LeaseGrantResponse{ID: 1}, nil
+}
+
+func (m *stubLeaseEtcdClient) KeepAlive(_ context.Context, _ clientv3.LeaseID) (<-chan *clientv3.LeaseKeepAliveResponse, error) {
+	m.calls.Add(1)
+	if m.called != nil {
+		select {
+		case m.called <- struct{}{}:
+		default:
+		}
+	}
+	return nil, m.errFn()
+}
+
+func (m *stubLeaseEtcdClient) Close() error {
+	return nil
+}
+
+func TestRunRetriesResetTransientError(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	called := make(chan struct{}, 2)
+	cp := NewCapture4Test(nil)
+	cp.EtcdClient = newStubLeaseEtcdClient(t, called, func() error {
+		return cerror.ErrReachMaxTry.Wrap(
+			errors.New("rpc error: code = Unknown desc = [PD:tso:ErrGenerateTimestamp]generate timestamp failed, requested pd is not leader of cluster"),
+		)
+	})
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- cp.Run(ctx)
+	}()
+
+	<-called
+	<-called
+	cancel()
+
+	select {
+	case err := <-errCh:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "timeout waiting for capture Run to exit")
+	}
+}
+
+func TestRunExitsOnFatalInitError(t *testing.T) {
+	t.Parallel()
+
+	stub := newStubLeaseEtcdClient(t, nil, func() error {
+		return cerror.ErrVersionIncompatible.GenWithStackByArgs("incompatible")
+	})
+	cp := NewCapture4Test(nil)
+	cp.EtcdClient = stub
+
+	err := cp.Run(t.Context())
+	require.Error(t, err)
+	require.True(t, cerror.ErrVersionIncompatible.Equal(err))
+	require.Equal(t, int64(1), stub.calls.Load())
+}
+
+func TestResetClosesSessionOnUpstreamFailure(t *testing.T) {
+	clientURL, etcdServer, err := etcd.SetupEmbedEtcd(t.TempDir())
+	require.NoError(t, err)
+	defer etcdServer.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	logConfig := logutil.DefaultZapLoggerConfig
+	logConfig.Level = zap.NewAtomicLevelAt(zapcore.DebugLevel)
+	etcdCli, err := clientv3.New(clientv3.Config{
+		Endpoints:   []string{clientURL.String()},
+		Context:     ctx,
+		LogConfig:   &logConfig,
+		DialTimeout: 3 * time.Second,
+	})
+	require.NoError(t, err)
+	client, err := etcd.NewCDCEtcdClient(ctx, etcdCli, etcd.DefaultCDCClusterID)
+	require.NoError(t, err)
+	defer client.Close()
+
+	cfg := config.GetDefaultServerConfig()
+	cfg.Security = &security.Credential{
+		CAPath: "/nonexistent/ca.pem",
+	}
+	cp := &captureImpl{
+		config:      cfg,
+		EtcdClient:  client,
+		grpcService: p2p.NewServerWrapper(cfg.Debug.Messages.ToMessageServerConfig()),
+		migrator:    &migrate.NoOpMigrator{},
+	}
+
+	_, err = cp.reset(ctx)
+	require.Error(t, err)
+	require.True(t, isFatalInitError(err))
+	require.Nil(t, cp.upstreamManager)
+	require.Nil(t, cp.session)
 }

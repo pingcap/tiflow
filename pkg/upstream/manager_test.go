@@ -22,6 +22,7 @@ import (
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tiflow/cdc/model"
 	"github.com/pingcap/tiflow/pkg/orchestrator"
+	"github.com/pingcap/tiflow/pkg/pdutil"
 	"github.com/pingcap/tiflow/pkg/security"
 	"github.com/pingcap/tiflow/pkg/txnutil/gc"
 	"github.com/stretchr/testify/require"
@@ -181,4 +182,27 @@ func TestRemoveThenAddAgain(t *testing.T) {
 	require.False(t, up.idleTime.IsZero())
 	_ = m.AddUpstream(&model.UpstreamInfo{ID: uint64(3)})
 	require.True(t, up.idleTime.IsZero())
+}
+
+func TestAddDefaultUpstreamClosesOnInitFailure(t *testing.T) {
+	t.Parallel()
+
+	m := NewManager(t.Context(), CaptureTopologyCfg{GCServiceID: "id"})
+	var createdUp *Upstream
+	m.initUpstreamFunc = func(ctx context.Context, up *Upstream, _ CaptureTopologyCfg) error {
+		createdUp = up
+		// Simulate partial initialization: PDClock is created without Run() started,
+		// and up.cancel has not been assigned yet.
+		pdClock, err := pdutil.NewClock(ctx, up.PDClient)
+		require.NoError(t, err)
+		up.PDClock = pdClock
+		return errors.New("init failed")
+	}
+
+	pdClient := &gc.MockPDClient{}
+	_, err := m.AddDefaultUpstream([]string{}, &security.Credential{}, pdClient, nil)
+	require.Error(t, err)
+	require.NotNil(t, createdUp)
+	require.True(t, createdUp.IsClosed())
+	require.NotNil(t, createdUp.Error())
 }
