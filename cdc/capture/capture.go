@@ -58,17 +58,35 @@ const (
 )
 
 func isFatalInitError(err error) bool {
-	rfcCode, hasCode := cerror.RFCCode(err)
+	if err == nil {
+		return false
+	}
 	for _, e := range []*errors.Error{
 		cerror.ErrVersionIncompatible,
 		cerror.ErrNewSemVersion,
 		cerror.ErrToTLSConfigFailed,
 	} {
-		if e.Equal(err) || (hasCode && rfcCode == e.RFCCode()) {
+		if e.Equal(err) || strings.Contains(err.Error(), string(e.RFCCode())) {
 			return true
 		}
 	}
 	return false
+}
+
+func closeSession(ctx context.Context, sess *concurrency.Session) {
+	if sess == nil {
+		return
+	}
+	sess.Orphan()
+	if cli := sess.Client(); cli != nil {
+		revokeCtx, cancel := context.WithTimeout(ctx, cleanMetaDuration)
+		defer cancel()
+		if _, err := cli.Revoke(revokeCtx, sess.Lease()); err != nil {
+			log.Warn("revoke capture session lease failed",
+				zap.Int64("leaseID", int64(sess.Lease())),
+				zap.Error(err))
+		}
+	}
 }
 
 // Capture represents a Capture server, it monitors the changefeed
@@ -250,7 +268,7 @@ func (c *captureImpl) reset(ctx context.Context) (*vars.GlobalVars, error) {
 	}
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		_ = sess.Close()
+		closeSession(ctx, sess)
 		return nil, errors.Trace(err)
 	}
 	c.info = &model.CaptureInfo{
@@ -275,7 +293,7 @@ func (c *captureImpl) reset(ctx context.Context) (*vars.GlobalVars, error) {
 	_, err = upstreamManager.AddDefaultUpstream(c.pdEndpoints, c.config.Security, c.pdClient, c.EtcdClient.GetEtcdClient())
 	if err != nil {
 		upstreamManager.Close()
-		_ = sess.Close()
+		closeSession(ctx, sess)
 		return nil, errors.Trace(err)
 	}
 	c.upstreamManager = upstreamManager
@@ -396,6 +414,12 @@ func (c *captureImpl) run(stdCtx context.Context) error {
 	err = c.register(stdCtx)
 	if err != nil {
 		log.Error("register capture failed", zap.Error(err))
+		c.captureMu.Lock()
+		sess := c.session
+		c.session = nil
+		c.captureMu.Unlock()
+		// Release the session lease before c.Close() cancels the attempt context.
+		closeSession(stdCtx, sess)
 		c.Close()
 		return cerror.ErrCaptureSuicide.GenWithStackByArgs()
 	}

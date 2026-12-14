@@ -37,6 +37,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/etcd/client/pkg/v3/logutil"
 	clientv3 "go.etcd.io/etcd/client/v3"
+	"go.etcd.io/etcd/client/v3/concurrency"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -331,6 +332,23 @@ func TestRunRetriesResetTransientError(t *testing.T) {
 	}
 }
 
+func TestIsFatalInitError(t *testing.T) {
+	t.Parallel()
+
+	require.False(t, isFatalInitError(nil))
+	require.False(t, isFatalInitError(cerror.ErrReachMaxTry.Wrap(
+		errors.New("rpc error: code = Unknown desc = [PD:tso:ErrGenerateTimestamp]generate timestamp failed"),
+	).GenWithStackByArgs("10", "transient")))
+
+	for _, err := range []error{
+		cerror.ErrVersionIncompatible.GenWithStackByArgs("incompatible"),
+		cerror.ErrReachMaxTry.Wrap(cerror.WrapError(cerror.ErrNewSemVersion, errors.New("not-a-version"))).GenWithStackByArgs("10", "invalid"),
+		cerror.ErrReachMaxTry.Wrap(cerror.WrapError(cerror.ErrToTLSConfigFailed, errors.New("bad tls"))).GenWithStackByArgs("10", "tls"),
+	} {
+		require.True(t, isFatalInitError(err))
+	}
+}
+
 func TestRunExitsOnFatalInitError(t *testing.T) {
 	t.Parallel()
 
@@ -368,4 +386,30 @@ func TestResetClosesSessionOnUpstreamFailure(t *testing.T) {
 	require.True(t, isFatalInitError(err))
 	require.Nil(t, cp.upstreamManager)
 	require.Nil(t, cp.session)
+}
+
+func TestCloseSessionRevokesLease(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	client, closeServer := setupTestEtcdClient(t, ctx)
+	defer closeServer()
+	defer client.Close()
+
+	lease, err := client.GetEtcdClient().Grant(ctx, 60)
+	require.NoError(t, err)
+	sess, err := concurrency.NewSession(client.GetEtcdClient().Unwrap(), concurrency.WithLease(lease.ID))
+	require.NoError(t, err)
+
+	info := &model.CaptureInfo{ID: "capture-register-fail"}
+	require.NoError(t, client.PutCaptureInfo(ctx, info, sess.Lease()))
+
+	closeSession(ctx, sess)
+	select {
+	case <-sess.Done():
+	case <-time.After(3 * time.Second):
+		require.Fail(t, "timeout waiting for session close")
+	}
+	_, err = client.GetCaptureInfo(ctx, info.ID)
+	require.True(t, cerror.ErrCaptureNotExist.Equal(err))
 }
