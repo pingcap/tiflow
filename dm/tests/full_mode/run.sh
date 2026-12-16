@@ -6,6 +6,18 @@ cur=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source $cur/../_utils/test_prepare
 WORK_DIR=$TEST_DIR/$TEST_NAME
 
+# GRANT ALL also grants FLUSH_TABLES on newer MySQL versions. Either
+# privilege is sufficient for FLUSH TABLES WITH READ LOCK.
+function global_lock_privileges() {
+	local privileges
+	privileges=$(MYSQL_PWD="$3" mysql -uroot -h"$1" -P"$2" -Nse 'SHOW PRIVILEGES') || return 1
+	if grep -qi '^FLUSH_TABLES[[:space:]]' <<<"$privileges"; then
+		echo "RELOAD, FLUSH_TABLES"
+	else
+		echo "RELOAD"
+	fi
+}
+
 function fail_acquire_global_lock() {
 	export GO_FAILPOINTS="github.com/pingcap/tiflow/dm/worker/TaskCheckInterval=return(\"500ms\")"
 
@@ -14,12 +26,15 @@ function fail_acquire_global_lock() {
 	run_sql_file $cur/data/db2.prepare.sql $MYSQL_HOST2 $MYSQL_PORT2 $MYSQL_PASSWORD2
 	check_contains 'Query OK, 3 rows affected'
 
+	local privs1 privs2
+	privs1=$(global_lock_privileges "$MYSQL_HOST1" "$MYSQL_PORT1" "$MYSQL_PASSWORD1")
+	privs2=$(global_lock_privileges "$MYSQL_HOST2" "$MYSQL_PORT2" "$MYSQL_PASSWORD2")
 	cp $cur/data/db1.prepare.user.sql $WORK_DIR/db1.prepare.user.sql
-	sed -i "/revoke create temporary/i\revoke reload on *.* from 'dm_full'@'%';" $WORK_DIR/db1.prepare.user.sql
+	sed -i "/revoke create temporary/i\revoke $privs1 on *.* from 'dm_full'@'%';" $WORK_DIR/db1.prepare.user.sql
 	run_sql_file $WORK_DIR/db1.prepare.user.sql $MYSQL_HOST1 $MYSQL_PORT1 $MYSQL_PASSWORD1
 	check_count 'Query OK, 0 rows affected' 8
 	cp $cur/data/db2.prepare.user.sql $WORK_DIR/db2.prepare.user.sql
-	sed -i "/revoke create temporary/i\revoke reload on *.* from 'dm_full'@'%';" $WORK_DIR/db2.prepare.user.sql
+	sed -i "/revoke create temporary/i\revoke $privs2 on *.* from 'dm_full'@'%';" $WORK_DIR/db2.prepare.user.sql
 	run_sql_file $WORK_DIR/db2.prepare.user.sql $MYSQL_HOST2 $MYSQL_PORT2 $MYSQL_PASSWORD2
 	check_count 'Query OK, 0 rows affected' 11
 
@@ -45,9 +60,9 @@ function fail_acquire_global_lock() {
 	# TaskCheckInterval set to 500ms
 	sleep 1
 
-	check_log_contains $WORK_DIR/worker1/log/dm-worker.log "you need (at least one of) the RELOAD privilege(s) for this operation"
+	check_log_contains $WORK_DIR/worker1/log/dm-worker.log "you need (at least one of) the ${privs1/, / or } privilege(s) for this operation"
 	check_log_contains $WORK_DIR/worker1/log/dm-worker.log "error is not resumable"
-	check_log_contains $WORK_DIR/worker2/log/dm-worker.log "you need (at least one of) the RELOAD privilege(s) for this operation"
+	check_log_contains $WORK_DIR/worker2/log/dm-worker.log "you need (at least one of) the ${privs2/, / or } privilege(s) for this operation"
 	check_log_contains $WORK_DIR/worker2/log/dm-worker.log "error is not resumable"
 
 	run_dm_ctl_with_retry $WORK_DIR "127.0.0.1:$MASTER_PORT" \
