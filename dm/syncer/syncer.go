@@ -282,12 +282,7 @@ func NewSyncer(cfg *config.SubTaskConfig, etcdClient *clientv3.Client, relay rel
 		zap.String("task", cfg.Name),
 		zap.String("unit", "binlog replication"),
 	}
-	var logger log.Logger
-	if cfg.FrameworkLogger != nil {
-		logger = log.Logger{Logger: cfg.FrameworkLogger.With(logFields...)}
-	} else {
-		logger = log.With(logFields...)
-	}
+	logger := log.With(logFields...)
 
 	syncer := &Syncer{
 		pessimist: shardddl.NewPessimist(&logger, etcdClient, cfg.Name, cfg.SourceID),
@@ -545,10 +540,6 @@ func (s *Syncer) Init(ctx context.Context) (err error) {
 	s.reset()
 
 	metricProxies := metrics.DefaultMetricsProxies
-	if s.cfg.MetricsFactory != nil {
-		metricProxies = &metrics.Proxies{}
-		metricProxies.Init(s.cfg.MetricsFactory)
-	}
 	s.metricsProxies = metricProxies.CacheForOneTask(s.cfg.Name, s.cfg.WorkerName, s.cfg.SourceID)
 	s.updateSyncerBinlogMetrics(s.checkpoint.GlobalPoint())
 

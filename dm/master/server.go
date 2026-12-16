@@ -91,7 +91,7 @@ var (
 	registerOnce      sync.Once
 	runBackgroundOnce sync.Once
 
-	// CheckAndAdjustSourceConfigFunc is exposed to dataflow engine.
+	// CheckAndAdjustSourceConfigFunc validates and adjusts sources for the OpenAPI.
 	// the difference of below functions is checkAndAdjustSourceConfigForDMCtlFunc will not AdjustCaseSensitive. It's a
 	// compatibility compromise.
 	// When we need to change the implementation of dmctl to OpenAPI, we should notice the user about this change.
