@@ -11,6 +11,9 @@ TASK_NAME="test"
 function advance_gtid_test() {
 	export GO_FAILPOINTS="github.com/pingcap/tiflow/dm/syncer/NotUpdateLatestGTID=return()"
 	run_sql_file $cur/data/db1.prepare.sql $MYSQL_HOST1 $MYSQL_PORT1 $MYSQL_PASSWORD1
+	# Keep DROP before RESET so it does not shift the test's GTID sequence.
+	MYSQL_PWD="$MYSQL_PASSWORD2" mysql -uroot -h"$MYSQL_HOST2" -P"$MYSQL_PORT2" -e 'DROP DATABASE IF EXISTS `gtid`'
+	mysql_binlog reset "$MYSQL_HOST2" "$MYSQL_PORT2" "$MYSQL_PASSWORD2"
 	run_sql_file $cur/data/db2.prepare.sql $MYSQL_HOST2 $MYSQL_PORT2 $MYSQL_PASSWORD2
 	cp $cur/conf/source1.yaml $WORK_DIR/source1.yaml
 	cp $cur/conf/source2.yaml $WORK_DIR/source2.yaml
@@ -61,6 +64,9 @@ function run() {
 	advance_gtid_test
 
 	run_sql_file $cur/data/db1.prepare.sql $MYSQL_HOST1 $MYSQL_PORT1 $MYSQL_PASSWORD1
+	# Keep DROP before RESET so it does not shift the test's GTID sequence.
+	MYSQL_PWD="$MYSQL_PASSWORD2" mysql -uroot -h"$MYSQL_HOST2" -P"$MYSQL_PORT2" -e 'DROP DATABASE IF EXISTS `gtid`'
+	mysql_binlog reset "$MYSQL_HOST2" "$MYSQL_PORT2" "$MYSQL_PASSWORD2"
 	run_sql_file $cur/data/db2.prepare.sql $MYSQL_HOST2 $MYSQL_PORT2 $MYSQL_PASSWORD2
 
 	cp $cur/conf/source1.yaml $WORK_DIR/source1.yaml
