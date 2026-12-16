@@ -19,6 +19,7 @@ import (
 	frameModel "github.com/pingcap/tiflow/engine/framework/model"
 	engineModel "github.com/pingcap/tiflow/engine/model"
 	"github.com/pingcap/tiflow/engine/pkg/tenant"
+	"github.com/pingcap/tiflow/pkg/promutil"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -37,8 +38,8 @@ func HTTPHandlerForMetricImpl(gather prometheus.Gatherer) http.Handler {
 // NewFactory4MasterImpl return a Factory for jobmaster
 func NewFactory4MasterImpl(reg *Registry, info tenant.ProjectInfo, prefix string, jobID engineModel.JobID) Factory {
 	return NewAutoRegisterFactory(
-		NewWrappingFactory(
-			NewPromFactory(),
+		promutil.NewWrappingFactory(
+			promutil.NewPromFactory(),
 			prefix,
 			prometheus.Labels{
 				constLabelTenantKey:  info.TenantID(),
@@ -56,8 +57,8 @@ func NewFactory4WorkerImpl(reg *Registry, info tenant.ProjectInfo, prefix string
 	workerID frameModel.WorkerID,
 ) Factory {
 	return NewAutoRegisterFactory(
-		NewWrappingFactory(
-			NewPromFactory(),
+		promutil.NewWrappingFactory(
+			promutil.NewPromFactory(),
 			prefix,
 			prometheus.Labels{
 				constLabelTenantKey:  info.TenantID(),
@@ -74,8 +75,8 @@ func NewFactory4WorkerImpl(reg *Registry, info tenant.ProjectInfo, prefix string
 // NewFactory4FrameworkImpl return a Factory for dataflow framework
 func NewFactory4FrameworkImpl(reg *Registry) Factory {
 	return NewAutoRegisterFactory(
-		NewWrappingFactory(
-			NewPromFactory(),
+		promutil.NewWrappingFactory(
+			promutil.NewPromFactory(),
 			frameworkMetricPrefix,
 			prometheus.Labels{
 				constLabelFrameworkKey: "true",
@@ -89,8 +90,8 @@ func NewFactory4FrameworkImpl(reg *Registry) Factory {
 // NewFactory4TestImpl return a Factory for test
 func NewFactory4TestImpl(reg *Registry, testID string) Factory {
 	return NewAutoRegisterFactory(
-		NewWrappingFactory(
-			NewPromFactory(),
+		promutil.NewWrappingFactory(
+			promutil.NewPromFactory(),
 			frameworkMetricPrefix,
 			prometheus.Labels{
 				constLableTestKey: testID,

@@ -14,7 +14,7 @@
 package dumpling
 
 import (
-	"github.com/pingcap/tiflow/engine/pkg/promutil"
+	"github.com/pingcap/tiflow/pkg/promutil"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

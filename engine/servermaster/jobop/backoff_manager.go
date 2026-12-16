@@ -13,7 +13,7 @@
 
 package jobop
 
-import "github.com/pingcap/tiflow/engine/pkg/clock"
+import "github.com/pingcap/tiflow/pkg/clock"
 
 // BackoffManager manages backoff of a target job set
 type BackoffManager interface {
