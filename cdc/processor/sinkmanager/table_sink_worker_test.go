@@ -26,9 +26,14 @@ import (
 	"github.com/pingcap/tiflow/cdc/processor/sourcemanager/sorter"
 	"github.com/pingcap/tiflow/cdc/processor/sourcemanager/sorter/memory"
 	"github.com/pingcap/tiflow/cdc/processor/tablepb"
+	"github.com/pingcap/tiflow/cdc/sink/dmlsink"
+	"github.com/pingcap/tiflow/cdc/sink/tablesink"
 	"github.com/pingcap/tiflow/pkg/config"
+	"github.com/pingcap/tiflow/pkg/pdutil"
+	"github.com/pingcap/tiflow/pkg/sink"
 	"github.com/pingcap/tiflow/pkg/spanz"
 	"github.com/pingcap/tiflow/pkg/upstream"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
@@ -748,4 +753,106 @@ func (suite *tableSinkWorkerSuite) TestTxnOrderTablesPreserveTransaction() {
 	require.Len(suite.T(), sink.GetEvents(), 5, "the complete transaction must survive memory pressure")
 	require.Equal(suite.T(), 1, sink.GetWriteTimes(), "memory pressure must not split the ordered transaction")
 	require.Greater(suite.T(), w.sinkMemQuota.GetUsedBytes(), quota, "ordered transactions must be allowed to exceed the quota")
+}
+
+type txnRecorder struct {
+	rows []int
+}
+
+func (s *txnRecorder) Close() {}
+
+func (s *txnRecorder) Dead() <-chan struct{} { return nil }
+
+func (s *txnRecorder) SchemeOption() (string, bool) { return sink.MySQLScheme, true }
+
+func (s *txnRecorder) WriteEvents(events ...*dmlsink.CallbackableEvent[*model.SingleTableTxn]) error {
+	for _, e := range events {
+		s.rows = append(s.rows, len(e.Event.Rows))
+		e.Callback()
+	}
+	return nil
+}
+
+func (suite *tableSinkWorkerSuite) TestSameCommitTsAcrossMemQuota() {
+	for _, tc := range []struct {
+		name        string
+		splitTxn    bool
+		ordered     bool
+		cancelAfter int
+	}{
+		{name: "ordered", splitTxn: true, ordered: true},
+		{name: "atomic"},
+		{name: "cancelAndResume", splitTxn: true, ordered: true, cancelAfter: 3},
+		{name: "splitAllowed", splitTxn: true},
+	} {
+		suite.Run(tc.name, func() {
+			t := suite.T()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			w, engine := suite.createWorker(ctx, 10*requestMemSize, tc.splitTxn)
+			defer w.sinkMemQuota.Close()
+			if tc.ordered {
+				cfg := config.GetDefaultReplicaConfig()
+				cfg.Sink.MySQLConfig = &config.MySQLConfig{TxnOrderTables: []string{"table.table"}}
+				var err error
+				w.txnOrderFilter, err = cfg.Sink.GetTxnOrderFilter(false)
+				require.NoError(t, err)
+			}
+
+			addEvents := func() {
+				// Cross the current quota on the first row of the second transaction.
+				large := genPolymorphicEvent(101, 200, suite.testSpan)
+				large.Row.Columns[0].ApproximateBytes = testEventSize
+				suite.addEventsToSortEngine([]*model.PolymorphicEvent{
+					genPolymorphicEvent(100, 200, suite.testSpan),
+					large,
+					genPolymorphicEvent(101, 200, suite.testSpan),
+					genPolymorphicEvent(101, 200, suite.testSpan),
+					genPolymorphicEvent(101, 200, suite.testSpan),
+					genPolymorphicResolvedEvent(201),
+				}, engine)
+			}
+			addEvents()
+
+			wrapper, _ := createTableSinkWrapper(suite.testChangefeedID, suite.testSpan)
+			recorder := &txnRecorder{}
+			wrapper.tableSink.s = tablesink.New[*model.SingleTableTxn](
+				suite.testChangefeedID, suite.testSpan, 0, recorder, &dmlsink.TxnEventAppender{},
+				pdutil.NewClock4Test(), prometheus.NewCounter(prometheus.CounterOpts{}),
+				prometheus.NewHistogram(prometheus.HistogramOpts{}))
+			var last sorter.Position
+			checks := 0
+			task := &sinkTask{
+				span:          suite.testSpan,
+				lowerBound:    genLowerBound(),
+				getUpperBound: genUpperBoundGetter(200),
+				tableSink:     wrapper,
+				callback:      func(pos sorter.Position) { last = pos },
+				isCanceled: func() bool {
+					checks++
+					return tc.cancelAfter > 0 && checks == tc.cancelAfter+1
+				},
+			}
+			require.NoError(t, w.handleTask(ctx, task))
+			if tc.cancelAfter > 0 {
+				require.Equal(t, sorter.Position{StartTs: 100, CommitTs: 200}, last)
+				require.Equal(t, []int{1}, recorder.rows)
+				require.Equal(t, requestMemSize, w.sinkMemQuota.GetUsedBytes())
+				// The in-memory sorter reuses mounted events. Rebuild them for the retry.
+				engine.RemoveTable(suite.testSpan)
+				addEvents()
+				task.lowerBound = last.Next()
+				w.sinkMemQuota.ForceAcquire(requestMemSize)
+				require.NoError(t, w.handleTask(ctx, task))
+			}
+			if tc.splitTxn && !tc.ordered {
+				require.Greater(t, len(recorder.rows), 2)
+				require.Equal(t, []int{1, 1}, recorder.rows[:2])
+			} else {
+				require.Equal(t, []int{1, 4}, recorder.rows)
+			}
+			w.sinkMemQuota.Release(suite.testSpan, wrapper.getCheckpointTs())
+			require.Zero(t, w.sinkMemQuota.GetUsedBytes())
+		})
+	}
 }
