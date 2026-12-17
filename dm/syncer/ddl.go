@@ -52,6 +52,13 @@ import (
 	"go.uber.org/zap"
 )
 
+const (
+	skipReasonBuiltIn        = "builtin"
+	skipReasonBlockAllowList = "balist"
+	skipReasonBinlogFilter   = "binlog_filter"
+	skipReasonEmptyRoutedDDL = "empty_routed_ddl"
+)
+
 type shardDDLStrategy interface {
 	// when preFilter returns true, it means we should skip this DDL
 	preFilter(ddlInfo *ddlInfo, qec *queryEventContext, sourceTable *filter.Table, targetTable *filter.Table) (bool, error)
@@ -264,7 +271,7 @@ func (ddl *DDLWorker) HandleQueryEvent(ev *replication.QueryEvent, ec eventConte
 		}
 		// don't return error if filter success
 		ddl.metricsProxies.SkipBinlogDurationHistogram.WithLabelValues("query", ddl.name, ddl.sourceID).Observe(time.Since(ec.startTime).Seconds())
-		ddl.logger.Warn("skip event", zap.String("event", "query"), zap.Stringer("query event context", qec))
+		ddl.logger.Warn("skip event", zap.String("event", "query"), zap.String("skip_reason", skipReasonBinlogFilter), zap.Stringer("query event context", qec))
 		err = ddl.recordSkipSQLsLocation(&ec)
 	}()
 
@@ -362,7 +369,7 @@ func (ddl *DDLWorker) HandleQueryEvent(ev *replication.QueryEvent, ec eventConte
 		targetTable := ddlInfo.targetTables[0]
 		if len(ddlInfo.routedDDL) == 0 {
 			ddl.metricsProxies.SkipBinlogDurationHistogram.WithLabelValues("query", ddl.name, ddl.sourceID).Observe(time.Since(qec.startTime).Seconds())
-			ddl.logger.Warn("skip event", zap.String("event", "query"), zap.String("statement", sql), zap.String("schema", qec.ddlSchema))
+			ddl.logger.Warn("skip event", zap.String("event", "query"), zap.String("skip_reason", skipReasonEmptyRoutedDDL), zap.String("statement", sql), zap.String("schema", qec.ddlSchema), zap.Stringer("table", sourceTable))
 			continue
 		}
 
@@ -1217,12 +1224,13 @@ func (ddl *DDLWorker) AstToDDLEvent(qec *queryEventContext, info *ddlInfo) (et b
 	return bf.AstToDDLEvent(node)
 }
 
-// skipQueryEvent if skip by binlog-filter:
+// skipQueryEvent returns the non-empty skip reason and matched table (if any) when a DDL should be skipped.
+// If skipped by binlog-filter:
 // * track the ddlInfo;
 // * changes ddlInfo.originDDL to empty string.
-func (ddl *DDLWorker) skipQueryEvent(qec *queryEventContext, ddlInfo *ddlInfo) (bool, error) {
+func (ddl *DDLWorker) skipQueryEvent(qec *queryEventContext, ddlInfo *ddlInfo) (string, *filter.Table, error) {
 	if utils.IsBuildInSkipDDL(qec.originSQL) {
-		return true, nil
+		return skipReasonBuiltIn, nil, nil
 	}
 	et := ddl.AstToDDLEvent(qec, ddlInfo)
 	// get real tables before apply block-allow list
@@ -1241,11 +1249,11 @@ func (ddl *DDLWorker) skipQueryEvent(qec *queryEventContext, ddlInfo *ddlInfo) (
 		ddl.logger.Debug("query event info", zap.String("event", "query"), zap.String("origin sql", qec.originSQL), zap.Stringer("table", table), zap.Stringer("ddl info", ddlInfo))
 		if skipByTable(ddl.baList, table) {
 			ddl.logger.Debug("skip event by balist")
-			return true, nil
+			return skipReasonBlockAllowList, table, nil
 		}
 		needSkip, err := skipByFilter(ddl.binlogFilter, table, et, qec.originSQL)
 		if err != nil {
-			return needSkip, err
+			return "", nil, err
 		}
 
 		if needSkip {
@@ -1258,10 +1266,10 @@ func (ddl *DDLWorker) skipQueryEvent(qec *queryEventContext, ddlInfo *ddlInfo) (
 			ddl.saveTablePoint(table, qec.lastLocation)
 			ddl.logger.Warn("track skipped ddl and return empty string", zap.String("origin sql", qec.originSQL), zap.Stringer("ddl info", ddlInfo))
 			ddlInfo.originDDL = ""
-			return true, nil
+			return skipReasonBinlogFilter, table, nil
 		}
 	}
-	return false, nil
+	return "", nil, nil
 }
 
 // processOneDDL processes already split ddl as following step:
@@ -1282,13 +1290,22 @@ func (ddl *DDLWorker) processOneDDL(qec *queryEventContext, sql string) ([]strin
 	}
 
 	qec.tctx.L().Debug("will check skip query event", zap.String("event", "query"), zap.String("statement", sql), zap.Stringer("ddlInfo", ddlInfo))
-	shouldSkip, err := ddl.skipQueryEvent(qec, ddlInfo)
+	skipReason, skippedTable, err := ddl.skipQueryEvent(qec, ddlInfo)
 	if err != nil {
 		return nil, err
 	}
-	if shouldSkip {
+	if skipReason != "" {
 		ddl.metricsProxies.SkipBinlogDurationHistogram.WithLabelValues("query", ddl.name, ddl.sourceID).Observe(time.Since(qec.startTime).Seconds())
-		qec.tctx.L().Warn("skip event", zap.String("event", "query"), zap.String("statement", sql), zap.Stringer("query event context", qec))
+		fields := []zap.Field{
+			zap.String("event", "query"),
+			zap.String("skip_reason", skipReason),
+			zap.String("statement", sql),
+			zap.Stringer("query event context", qec),
+		}
+		if skippedTable != nil {
+			fields = append(fields, zap.Stringer("table", skippedTable))
+		}
+		qec.tctx.L().Warn("skip event", fields...)
 		if ddl.onlineDDL == nil || len(ddlInfo.originDDL) != 0 {
 			return nil, nil
 		}

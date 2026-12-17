@@ -14,10 +14,12 @@
 package syncer
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/go-mysql-org/go-mysql/mysql"
@@ -30,6 +32,7 @@ import (
 	router "github.com/pingcap/tidb/pkg/util/table-router"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/config/dbconfig"
+	"github.com/pingcap/tiflow/dm/pkg/binlog"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	tcontext "github.com/pingcap/tiflow/dm/pkg/context"
 	"github.com/pingcap/tiflow/dm/pkg/log"
@@ -37,8 +40,10 @@ import (
 	"github.com/pingcap/tiflow/dm/pkg/terror"
 	"github.com/pingcap/tiflow/dm/syncer/metrics"
 	onlineddl "github.com/pingcap/tiflow/dm/syncer/online-ddl-tools"
+	bf "github.com/pingcap/tiflow/pkg/binlog-filter"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 var _ = check.Suite(&testDDLSuite{})
@@ -950,4 +955,119 @@ func (m mockOnlinePlugin) CheckAndUpdate(tctx *tcontext.Context, schemas map[str
 
 func (m mockOnlinePlugin) CheckRegex(stmt ast.StmtNode, schema string, flavor conn.LowerCaseTableNamesFlavor) error {
 	return nil
+}
+
+func TestProcessOneDDLSkipEventReason(t *testing.T) {
+	baList, err := filter.New(false, &filter.Rules{
+		DoDBs: []string{"sync_db"},
+	})
+	require.NoError(t, err)
+
+	binlogFilter, err := bf.NewBinlogEvent(false, []*bf.BinlogEventRule{
+		{
+			SchemaPattern: "sync_db",
+			TablePattern:  "filtered_tbl",
+			Events:        []bf.EventType{bf.CreateTable},
+			Action:        bf.Ignore,
+		},
+	})
+	require.NoError(t, err)
+
+	tableRouter, err := regexprrouter.NewRegExprRouter(false, nil)
+	require.NoError(t, err)
+
+	ddlWorker := &DDLWorker{
+		logger:         log.L(),
+		name:           "task-test",
+		sourceID:       "source-test",
+		baList:         baList,
+		binlogFilter:   binlogFilter,
+		tableRouter:    tableRouter,
+		metricsProxies: metrics.DefaultMetricsProxies.CacheForOneTask("task-test", "worker-test", "source-test"),
+		trackDDL:       func(string, *ddlInfo, *eventContext) error { return nil },
+		saveTablePoint: func(*filter.Table, binlog.Location) {},
+	}
+
+	loc := binlog.MustZeroLocation(mysql.MySQLFlavor)
+	p := parser.New()
+
+	cases := []struct {
+		name           string
+		schema         string
+		sql            string
+		expectReason   string
+		expectTable    string
+		expectSkipped  bool
+	}{
+		{
+			name:          "builtin skipped DDL",
+			schema:        "sync_db",
+			sql:           "DROP TEMPORARY TABLE `sync_db`.`tmp1`",
+			expectReason:  skipReasonBuiltIn,
+			expectSkipped: true,
+		},
+		{
+			name:          "balist skipped table",
+			schema:        "other_db",
+			sql:           "CREATE TABLE `other_db`.`t1` (id INT)",
+			expectReason:  skipReasonBlockAllowList,
+			expectTable:   "`other_db`.`t1`",
+			expectSkipped: true,
+		},
+		{
+			name:          "binlog filter skipped table",
+			schema:        "sync_db",
+			sql:           "CREATE TABLE `sync_db`.`filtered_tbl` (id INT)",
+			expectReason:  skipReasonBinlogFilter,
+			expectTable:   "`sync_db`.`filtered_tbl`",
+			expectSkipped: true,
+		},
+		{
+			name:          "synced table not skipped",
+			schema:        "sync_db",
+			sql:           "CREATE TABLE `sync_db`.`t1` (id INT)",
+			expectSkipped: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			core, recorded := observer.New(zap.WarnLevel)
+			obsLogger := log.Logger{Logger: zap.New(core)}
+			qec := &queryEventContext{
+				eventContext: &eventContext{
+					tctx:          tcontext.NewContext(context.Background(), obsLogger),
+					startTime:     time.Now(),
+					startLocation: loc,
+					endLocation:   loc,
+					lastLocation:  loc,
+				},
+				p:         p,
+				ddlSchema: tc.schema,
+				originSQL: tc.sql,
+			}
+
+			sqls, err := ddlWorker.processOneDDL(qec, tc.sql)
+			require.NoError(t, err)
+			if !tc.expectSkipped {
+				require.Equal(t, []string{tc.sql}, sqls)
+				require.Equal(t, 0, recorded.FilterMessage("skip event").Len())
+				return
+			}
+
+			require.Nil(t, sqls)
+			entries := recorded.FilterMessage("skip event").All()
+			require.Len(t, entries, 1)
+			ctxMap := entries[0].ContextMap()
+			require.Equal(t, "query", ctxMap["event"])
+			require.Equal(t, tc.expectReason, ctxMap["skip_reason"])
+			require.Equal(t, tc.sql, ctxMap["statement"])
+			require.Contains(t, ctxMap, "query event context")
+			if tc.expectTable != "" {
+				require.Equal(t, tc.expectTable, ctxMap["table"])
+			} else {
+				require.NotContains(t, ctxMap, "table")
+			}
+		})
+	}
 }
