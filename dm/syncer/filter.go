@@ -94,16 +94,23 @@ func (s *Syncer) skipRowsEvent(table *filter.Table, eventType replication.EventT
 	return s.skipByFilter(table, et, "")
 }
 
-// skipSQLByPattern skip unsupported sql in tidb and global sql-patterns in binlog-filter config file.
-func skipSQLByPattern(binlogFilter *bf.BinlogEvent, sql string) (bool, error) {
+// skipSQLByPattern returns the non-empty skip reason for built-in unsupported SQL
+// in TiDB or global sql-patterns in the binlog-filter config file.
+func skipSQLByPattern(binlogFilter *bf.BinlogEvent, sql string) (string, error) {
 	if utils.IsBuildInSkipDDL(sql) {
-		return true, nil
+		return skipReasonBuiltIn, nil
+	}
+	if binlogFilter == nil {
+		return "", nil
 	}
 	action, err := binlogFilter.Filter("", "", bf.NullEvent, sql)
 	if err != nil {
-		return false, terror.Annotatef(terror.ErrSyncerUnitBinlogEventFilter.New(err.Error()), "skip query %s", sql)
+		return "", terror.Annotatef(terror.ErrSyncerUnitBinlogEventFilter.New(err.Error()), "skip query %s", sql)
 	}
-	return action == bf.Ignore, nil
+	if action == bf.Ignore {
+		return skipReasonBinlogFilter, nil
+	}
+	return "", nil
 }
 
 func (s *Syncer) skipByFilter(table *filter.Table, et bf.EventType, sql string) (bool, error) {
