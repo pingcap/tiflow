@@ -261,17 +261,17 @@ func (ddl *DDLWorker) HandleQueryEvent(ev *replication.QueryEvent, ec eventConte
 		// why not `skipSQLByPattern` at beginning, but at defer?
 		// it is in order to track every ddl except for the one that will cause error.
 		// if `skipSQLByPattern` at beginning, some ddl should be tracked may be skipped.
-		needSkip, err2 := skipSQLByPattern(ddl.binlogFilter, qec.originSQL)
+		skipReason, err2 := skipSQLByPattern(ddl.binlogFilter, qec.originSQL)
 		if err2 != nil {
 			err = err2
 			return
 		}
-		if !needSkip {
+		if skipReason == "" {
 			return
 		}
 		// don't return error if filter success
 		ddl.metricsProxies.SkipBinlogDurationHistogram.WithLabelValues("query", ddl.name, ddl.sourceID).Observe(time.Since(ec.startTime).Seconds())
-		ddl.logger.Warn("skip event", zap.String("event", "query"), zap.String("skip_reason", skipReasonBinlogFilter), zap.Stringer("query event context", qec))
+		ddl.logger.Warn("skip event", zap.String("event", "query"), zap.String("skip_reason", skipReason), zap.Stringer("query event context", qec))
 		err = ddl.recordSkipSQLsLocation(&ec)
 	}()
 

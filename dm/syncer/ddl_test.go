@@ -23,6 +23,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/go-mysql-org/go-mysql/mysql"
+	"github.com/go-mysql-org/go-mysql/replication"
 	"github.com/pingcap/check"
 	"github.com/pingcap/tidb/pkg/parser"
 	"github.com/pingcap/tidb/pkg/parser/ast"
@@ -1011,6 +1012,75 @@ func TestProcessOneDDLSkipEventReason(t *testing.T) {
 			} else {
 				require.NotContains(t, ctxMap, "table")
 			}
+		})
+	}
+}
+
+func TestHandleQueryEventSkipFallbackReason(t *testing.T) {
+	binlogFilter, err := bf.NewBinlogEvent(false, []*bf.BinlogEventRule{
+		{
+			SchemaPattern: "*",
+			SQLPattern:    []string{`^UNSUPPORTED\s+CUSTOM\s+DDL`},
+			Action:        bf.Ignore,
+		},
+	})
+	require.NoError(t, err)
+
+	loc := binlog.MustZeroLocation(mysql.MySQLFlavor)
+
+	cases := []struct {
+		name         string
+		sql          string
+		expectReason string
+	}{
+		{
+			name:         "builtin CREATE VIEW rejected by SplitDDL reports builtin",
+			sql:          "CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW `sync_db`.`v` AS SELECT 1",
+			expectReason: skipReasonBuiltIn,
+		},
+		{
+			name:         "configured sql-pattern fallback reports binlog_filter",
+			sql:          "UNSUPPORTED CUSTOM DDL foo",
+			expectReason: skipReasonBinlogFilter,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			core, recorded := observer.New(zap.WarnLevel)
+			obsLogger := log.Logger{Logger: zap.New(core)}
+
+			ddlWorker := &DDLWorker{
+				logger:                 obsLogger,
+				name:                   "task-test",
+				sourceID:               "source-test",
+				binlogFilter:           binlogFilter,
+				metricsProxies:         metrics.DefaultMetricsProxies.CacheForOneTask("task-test", "worker-test", "source-test"),
+				recordSkipSQLsLocation: func(*eventContext) error { return nil },
+			}
+
+			ev := &replication.QueryEvent{
+				Schema: []byte("sync_db"),
+				Query:  []byte(tc.sql),
+			}
+			ec := eventContext{
+				tctx:          tcontext.NewContext(context.Background(), obsLogger),
+				header:        &replication.EventHeader{Timestamp: 1},
+				startTime:     time.Now(),
+				startLocation: loc,
+				endLocation:   loc,
+				lastLocation:  loc,
+			}
+
+			err := ddlWorker.HandleQueryEvent(ev, ec, tc.sql)
+			require.NoError(t, err)
+
+			entries := recorded.FilterMessage("skip event").All()
+			require.Len(t, entries, 1)
+			ctxMap := entries[0].ContextMap()
+			require.Equal(t, "query", ctxMap["event"])
+			require.Equal(t, tc.expectReason, ctxMap["skip_reason"])
+			require.Contains(t, ctxMap, "query event context")
 		})
 	}
 }
