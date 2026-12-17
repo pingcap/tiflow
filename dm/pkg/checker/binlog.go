@@ -18,6 +18,7 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -282,13 +283,17 @@ type MetaPositionChecker struct {
 	meta       *config.Meta
 }
 
-// NewBinlogDBChecker returns a RealChecker.
+// NewMetaPositionChecker returns a RealChecker.
 func NewMetaPositionChecker(db *conn.BaseDB, sourceCfg dbconfig.DBConfig, enableGTID bool, meta *config.Meta) RealChecker {
 	return &MetaPositionChecker{db: db, sourceCfg: sourceCfg, enableGTID: enableGTID, meta: meta}
 }
 
 // Check implements the RealChecker interface.
 func (c *MetaPositionChecker) Check(ctx context.Context) *Result {
+	return c.check(ctx, 10*time.Second, 15*time.Second)
+}
+
+func (c *MetaPositionChecker) check(ctx context.Context, handshakeTimeout, eventTimeout time.Duration) *Result {
 	result := &Result{
 		Name:  c.Name(),
 		Desc:  "check whether meta position is valid for db",
@@ -339,6 +344,11 @@ func (c *MetaPositionChecker) Check(ctx context.Context) *Result {
 		h = h[:60]
 	}
 
+	// StartSync holds the syncer's lock during the handshake, so calling
+	// syncer.Close on cancellation cannot interrupt a blocked greeting read.
+	checkCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var syncConn net.Conn
 	syncCfg := replication.BinlogSyncerConfig{
 		ServerID:  randomServerID,
 		Flavor:    flavor,
@@ -348,6 +358,28 @@ func (c *MetaPositionChecker) Check(ctx context.Context) *Result {
 		Password:  c.sourceCfg.Password,
 		TLSConfig: tlsConfig,
 		Localhost: h,
+		// This is a one-shot check. A reconnect must not mask a stream error
+		// as an idle binlog or replace syncConn while we clear its deadline.
+		DisableRetrySync: true,
+		Dialer: func(dialCtx context.Context, network, address string) (net.Conn, error) {
+			// Bound both the initial connection and the KILL connection opened
+			// by syncer.Close. The dial timeout alone does not cover MySQL I/O.
+			d := net.Dialer{Deadline: time.Now().Add(handshakeTimeout)}
+			if deadline, ok := dialCtx.Deadline(); ok && deadline.Before(d.Deadline) {
+				d.Deadline = deadline
+			}
+			nc, dialErr := d.DialContext(checkCtx, network, address)
+			if dialErr != nil {
+				return nil, dialErr
+			}
+			if deadlineErr := nc.SetDeadline(d.Deadline); deadlineErr != nil {
+				_ = nc.Close()
+				return nil, deadlineErr
+			}
+			context.AfterFunc(checkCtx, func() { _ = nc.Close() })
+			syncConn = nc
+			return nc, nil
+		},
 	}
 
 	syncer := replication.NewBinlogSyncer(syncCfg)
@@ -369,16 +401,26 @@ func (c *MetaPositionChecker) Check(ctx context.Context) *Result {
 	} else {
 		streamer, err = syncer.StartSync(mysql.Position{Name: c.meta.BinLogName, Pos: c.meta.BinLogPos})
 	}
+	if err == nil {
+		err = syncConn.SetDeadline(time.Time{})
+	}
 	if err != nil {
-		markCheckError(result, err)
-		result.Instruction = "you should make sure your meta's binlog position is valid and not purged, and the user has REPLICATION SLAVE privilege"
+		err = errors.Annotate(err, "failed to start binlog replication")
+	} else {
+		// Only the event wait's own timeout means the binlog is idle.
+		eventCtx, cancelWait := context.WithTimeout(ctx, eventTimeout)
+		defer cancelWait()
+		_, err = streamer.GetEvent(eventCtx)
+		if err == context.DeadlineExceeded && eventCtx.Err() == context.DeadlineExceeded {
+			err = nil
+		}
+	}
+	// Prefer the caller's error to a socket error caused by cancellation.
+	if ctx.Err() != nil {
+		markCheckError(result, ctx.Err())
 		return result
 	}
-	// if we don't get a new event after 15s, it means there is no new event in the binlog
-	ctx2, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	_, err = streamer.GetEvent(ctx2)
-	if err != nil && errors.Cause(err) != context.DeadlineExceeded {
+	if err != nil {
 		markCheckError(result, err)
 		result.Instruction = "you should make sure your meta's binlog position is valid and not purged, and the user has REPLICATION SLAVE privilege"
 		return result
