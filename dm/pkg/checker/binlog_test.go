@@ -14,13 +14,149 @@ package checker
 
 import (
 	"context"
+	"io"
+	"net"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/go-mysql-org/go-mysql/mysql"
+	"github.com/go-mysql-org/go-mysql/server"
 	"github.com/pingcap/tidb/pkg/util/dbutil"
+	"github.com/pingcap/tiflow/dm/config"
+	"github.com/pingcap/tiflow/dm/config/dbconfig"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	"github.com/stretchr/testify/require"
 )
+
+func TestMetaPositionHandshake(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		gtid   bool
+		cancel bool
+	}{
+		{"cancel file position", false, true},
+		{"cancel GTID", true, true},
+		{"silent server", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			timeout := 250 * time.Millisecond
+			if tc.cancel {
+				timeout = 10 * time.Second
+			}
+			// Accept TCP but never send a MySQL greeting.
+			peer, done := startMetaPositionCheck(ctx, t, tc.gtid, timeout, time.Second)
+			if tc.cancel {
+				cancel()
+			}
+			select {
+			case result := <-done:
+				require.Equal(t, StateFailure, result.State)
+				require.Len(t, result.Errors, 1)
+				if tc.cancel {
+					require.Contains(t, result.Errors[0].ShortErr, context.Canceled.Error())
+				} else {
+					require.Contains(t, result.Errors[0].ShortErr, "timeout")
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("checker blocked waiting for the MySQL greeting")
+			}
+			_, err := peer.Read(make([]byte, 1))
+			require.ErrorIs(t, err, io.EOF)
+		})
+	}
+}
+
+func TestMetaPositionStream(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		parentTimeout bool
+		disconnect    bool
+		want          State
+	}{
+		{name: "idle stream", want: StateSuccess},
+		{name: "parent deadline", parentTimeout: true, want: StateFailure},
+		{name: "broken stream", disconnect: true, want: StateFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tc.parentTimeout {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
+				defer cancel()
+			}
+			peer, done := startMetaPositionCheck(ctx, t, false, 250*time.Millisecond, time.Second)
+			srv := server.NewServer("5.7.42", mysql.DEFAULT_COLLATION_ID, mysql.AUTH_NATIVE_PASSWORD, nil, nil)
+			client, err := srv.NewConn(peer, "test", "", server.EmptyHandler{})
+			require.NoError(t, err)
+			// Acknowledge setup and registration, then leave the stream idle
+			// longer than the handshake timeout. Don't answer the KILL connection.
+			for {
+				packet, err := client.ReadPacket()
+				require.NoError(t, err)
+				if packet[0] == mysql.COM_BINLOG_DUMP {
+					break
+				}
+				require.NoError(t, client.WriteValue(nil))
+				client.ResetSequence()
+			}
+			if tc.disconnect {
+				require.NoError(t, peer.Close())
+			}
+			select {
+			case result := <-done:
+				require.Equal(t, tc.want, result.State, result.Errors)
+				if tc.parentTimeout {
+					require.Len(t, result.Errors, 1)
+					require.Contains(t, result.Errors[0].ShortErr, context.DeadlineExceeded.Error())
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("checker blocked closing the binlog stream")
+			}
+		})
+	}
+}
+
+func startMetaPositionCheck(
+	ctx context.Context, t *testing.T, gtid bool, handshakeTimeout, eventTimeout time.Duration,
+) (net.Conn, <-chan *Result) {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	variables := []string{"Variable_name", "Value"}
+	mock.ExpectQuery("SHOW GLOBAL VARIABLES LIKE 'version'").
+		WillReturnRows(sqlmock.NewRows(variables).AddRow("version", "5.7.42"))
+	mock.ExpectQuery("SHOW SLAVE HOSTS").
+		WillReturnRows(sqlmock.NewRows([]string{"Server_id", "Host", "Port", "Master_id", "Slave_UUID"}))
+	mock.ExpectQuery("SHOW GLOBAL VARIABLES LIKE 'server_id'").
+		WillReturnRows(sqlmock.NewRows(variables).AddRow("server_id", "123"))
+
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { listener.Close() })
+	meta := &config.Meta{BinLogName: "bin.000001", BinLogPos: 4}
+	if gtid {
+		meta = &config.Meta{BinLogGTID: "24bc7850-2c16-11e6-a073-0242ac110002:1-10"}
+	}
+	checker := &MetaPositionChecker{
+		db:         conn.NewBaseDBForTest(db),
+		sourceCfg:  dbconfig.DBConfig{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, User: "test"},
+		enableGTID: gtid,
+		meta:       meta,
+	}
+	done := make(chan *Result, 1)
+	go func() { done <- checker.check(ctx, handshakeTimeout, eventTimeout) }()
+	require.NoError(t, listener.SetDeadline(time.Now().Add(3*time.Second)))
+	peer, err := listener.Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { peer.Close() })
+	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+	require.NoError(t, mock.ExpectationsWereMet())
+	return peer, done
+}
 
 func TestBinlogDB(t *testing.T) {
 	db, mock, err := sqlmock.New()
