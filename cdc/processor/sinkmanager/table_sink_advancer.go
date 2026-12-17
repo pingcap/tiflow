@@ -51,6 +51,8 @@ type tableSinkAdvancer struct {
 	pendingTxnSize uint64
 	// Used to record the current transaction commit ts.
 	currTxnCommitTs uint64
+	// Retry a deferred flush at the next transaction boundary.
+	flushOnTxnEnd bool
 }
 
 func newTableSinkAdvancer(
@@ -68,12 +70,30 @@ func newTableSinkAdvancer(
 	}
 }
 
+// The sorter advances lastPos only at transaction boundaries. A later
+// transaction can share its CommitTs, so check the StartTs of the last row too.
+func (a *tableSinkAdvancer) hasPartialTxnAtLastPos() bool {
+	if len(a.events) == 0 {
+		return false
+	}
+	last := a.events[len(a.events)-1]
+	return last.CommitTs == a.lastPos.CommitTs && last.StartTs > a.lastPos.StartTs
+}
+
 // advance tries to append the event to the table sink
 // and advance the table sink.
 // isLastTime indicates whether this is the last time to call advance.
 // If it is the last time, and we still have some events in the buffer,
 // we need to record the memory usage and append the events to the table sink.
 func (a *tableSinkAdvancer) advance(isLastTime bool) (err error) {
+	// The table sink flushes by CommitTs even in batch mode. Keep an
+	// unfinished transaction with that timestamp out of the sink buffer.
+	if !a.splitTxn && a.hasPartialTxnAtLastPos() {
+		a.flushOnTxnEnd = true
+		return nil
+	}
+	a.flushOnTxnEnd = false
+
 	// Append the events to the table sink first.
 	if len(a.events) > 0 {
 		if err = a.task.tableSink.appendRowChangedEvents(a.events...); err != nil {
@@ -139,10 +159,17 @@ func (a *tableSinkAdvancer) advance(isLastTime bool) (err error) {
 	return
 }
 
-// lastTimeAdvance only happens when there is no enough memory quota to
-// acquire, and the task is not finished.
-// In this case, we need to try to advance the table sink as much as possible.
+// lastTimeAdvance runs when the task runs out of quota or is canceled.
 func (a *tableSinkAdvancer) lastTimeAdvance() error {
+	// On cancellation, the next task rereads everything after lastPos.
+	// Drop the unfinished suffix and let cleanup refund its quota.
+	for !a.splitTxn && a.hasPartialTxnAtLastPos() {
+		i := len(a.events) - 1
+		size := uint64(a.events[i].ApproximateBytes())
+		a.usedMem -= size
+		a.pendingTxnSize -= size
+		a.events = a.events[:i]
+	}
 	return a.advance(true)
 }
 
@@ -177,7 +204,8 @@ func (a *tableSinkAdvancer) tryAdvanceAndAcquireMem(
 	// 1. we use more memory than we required;
 	// 2. all events are received.
 	// 3. the pending batch size exceeds maxUpdateIntervalSize;
-	if exceedAvailableMem || allFetched ||
+	// 4. a deferred flush has reached the end of the transaction.
+	if exceedAvailableMem || allFetched || (a.flushOnTxnEnd && txnFinished) ||
 		needEmitAndAdvance(a.splitTxn, a.committedTxnSize, a.pendingTxnSize) {
 		if err := a.advance(false); err != nil {
 			return errors.Trace(err)
