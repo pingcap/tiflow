@@ -51,9 +51,9 @@ jobs:
           mysql -h 127.0.0.1 -u root -e "SET GLOBAL gtid_mode=ON_PERMISSIVE"
           mysql -h 127.0.0.1 -u root -e "SET GLOBAL gtid_mode=ON"
       - name: Check out code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: 'go.mod'
       - name: Build DM binary
@@ -143,7 +143,7 @@ jobs:
           ./bin/dmctl query-status
           ./bin/dmctl query-status mysql-to-tidb
       - name: upload artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dm-logs-mysql-${{ matrix.mysql_version }}
           path: dm*log
@@ -190,9 +190,9 @@ jobs:
           mysql -h 127.0.0.1 -u root -e "reset master"
           mysql -h 127.0.0.1 -u root -e "flush privileges"
       - name: Check out code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: 'go.mod'
       - name: Build DM binary
@@ -294,7 +294,7 @@ jobs:
           ./bin/dmctl query-status mariadb-to-tidb | tee dm_task_status.log
       - name: upload artifacts
         if: ${{ always() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dm-logs-mariadb-${{ matrix.mariadb_version }}
           path: dm*log

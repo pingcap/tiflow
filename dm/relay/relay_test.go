@@ -961,3 +961,41 @@ func (t *testRelaySuite) TestRecoverMySQLNone(c *check.C) {
 	c.Assert(err, check.IsNil)
 	c.Assert(result.Truncated, check.IsFalse)
 }
+
+func (t *testRelaySuite) TestCheckRelayDirPurgeable(c *check.C) {
+	c.Assert(checkRelayDirPurgeable(""), check.NotNil)
+	c.Assert(checkRelayDirPurgeable("/"), check.NotNil)
+	c.Assert(checkRelayDirPurgeable("/etc"), check.NotNil)
+
+	// a dedicated sub directory is fine
+	dir := c.MkDir()
+	c.Assert(checkRelayDirPurgeable(dir), check.IsNil)
+
+	// symlinks are refused
+	link := filepath.Join(c.MkDir(), "relay-link")
+	c.Assert(os.Symlink(dir, link), check.IsNil)
+	c.Assert(checkRelayDirPurgeable(link), check.NotNil)
+
+	child := filepath.Join(dir, "source-a")
+	c.Assert(os.Mkdir(child, 0o700), check.IsNil)
+	sibling := filepath.Join(dir, "source-b")
+	c.Assert(os.WriteFile(sibling, []byte("keep"), 0o600), check.IsNil)
+	for _, unsafe := range []string{
+		child + string(filepath.Separator) + "..",
+		filepath.Join(link, "source-a"),
+		filepath.Join(link, "missing"),
+	} {
+		c.Assert(checkRelayDirPurgeable(unsafe), check.NotNil)
+		r := NewRelay(&Config{RelayDir: unsafe})
+		c.Assert(r.PurgeRelayDir(), check.NotNil)
+		content, err := os.ReadFile(sibling)
+		c.Assert(err, check.IsNil)
+		c.Assert(string(content), check.Equals, "keep")
+	}
+	c.Assert(checkRelayDirPurgeable(child), check.IsNil)
+
+	// a regular file is not a relay dir
+	file := filepath.Join(c.MkDir(), "relay.meta")
+	c.Assert(os.WriteFile(file, []byte("{}"), 0o600), check.IsNil)
+	c.Assert(checkRelayDirPurgeable(file), check.NotNil)
+}
