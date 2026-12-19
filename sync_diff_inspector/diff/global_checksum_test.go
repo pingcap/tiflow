@@ -46,9 +46,12 @@ import (
 )
 
 type mockChecksumIterator struct {
-	chunks []*chunk.Range
-	next   int
+	chunks  []*chunk.Range
+	next    int
+	indexID int64
 }
+
+func (m *mockChecksumIterator) GetIndexID() int64 { return m.indexID }
 
 func (m *mockChecksumIterator) Next() (*chunk.Range, error) {
 	if m.next >= len(m.chunks) {
@@ -221,31 +224,37 @@ func TestGetSourceGlobalChecksumKeepsCheckpointOrder(t *testing.T) {
 }
 
 func TestGetSourceGlobalChecksumResumeFromLastRange(t *testing.T) {
+	ctx := context.Background()
+	cp := new(checkpoints.Checkpoint)
+	cp.Init()
+	state := checkpoints.NewChecksumState(0)
 	lastRange := newChecksumChunk(3)
-	state := &checkpoints.ChecksumSourceState{
-		LastRange: lastRange,
-		Count:     9,
-		Checksum:  12,
-	}
-
+	lastRange.Index.ChunkCnt = 5
 	src := &mockChecksumSource{
-		iterator: &mockChecksumIterator{},
-		infos:    map[int]*source.ChecksumInfo{},
+		iterator: &mockChecksumIterator{indexID: 7, chunks: []*chunk.Range{lastRange}},
+		infos:    map[int]*source.ChecksumInfo{3: {Count: 9, Checksum: 12}},
 	}
 	df := &Diff{checkThreadCount: 1}
 
-	iter, _, err := src.GetGlobalChecksumIterator(context.Background(), 0, &splitter.RangeInfo{ChunkRange: lastRange.Clone()})
+	_, _, err := df.getSourceGlobalChecksum(ctx, src, 0, src.iterator, state.Upstream, "")
+	require.NoError(t, err)
+	file := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, cp.SaveChecksumState(ctx, file, state, nil))
+	loaded, _, err := cp.LoadChecksumState(file)
 	require.NoError(t, err)
 
-	count, checksum, err := df.getSourceGlobalChecksum(context.Background(), src, 0, iter, state, "")
+	iter, _, err := createChecksumIterator(ctx, src, 0, loaded.Upstream)
+	require.NoError(t, err)
+	count, checksum, err := df.getSourceGlobalChecksum(ctx, src, 0, iter, loaded.Upstream, "")
 	require.NoError(t, err)
 	require.Equal(t, int64(9), count)
 	require.Equal(t, uint64(12), checksum)
 
 	require.NotNil(t, src.startRange)
 	require.NotNil(t, src.startRange.ChunkRange)
+	require.Equal(t, int64(7), src.startRange.IndexID)
 	require.Equal(t, 3, src.startRange.ChunkRange.Index.ChunkIndex)
-	require.NotSame(t, state.LastRange, src.startRange.ChunkRange)
+	require.NotSame(t, loaded.Upstream.LastRange, src.startRange.ChunkRange)
 }
 
 // queryChecksumSource keeps chunk scheduling in memory while using the real
