@@ -44,7 +44,6 @@ import (
 	"github.com/pingcap/tiflow/dm/pkg/terror"
 	"github.com/pingcap/tiflow/dm/pkg/utils"
 	"github.com/pingcap/tiflow/dm/unit"
-	enginepromutil "github.com/pingcap/tiflow/engine/pkg/promutil"
 	"github.com/pingcap/tiflow/pkg/promutil"
 	"github.com/prometheus/client_golang/prometheus"
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -91,9 +90,6 @@ type LightningLoader struct {
 func NewLightning(cfg *config.SubTaskConfig, cli *clientv3.Client, workerName string) *LightningLoader {
 	lightningCfg := MakeGlobalConfig(cfg)
 	logger := log.L()
-	if cfg.FrameworkLogger != nil {
-		logger = log.Logger{Logger: cfg.FrameworkLogger}
-	}
 	loader := &LightningLoader{
 		cfg:                   cfg,
 		cli:                   cli,
@@ -142,12 +138,7 @@ func (l *LightningLoader) Type() pb.UnitType {
 }
 
 func (l *LightningLoader) initMetricProxies() {
-	if l.cfg.MetricsFactory != nil {
-		// running inside dataflow-engine and the factory is an auto register/deregister factory
-		l.metricProxies = newMetricProxies(l.cfg.MetricsFactory)
-	} else {
-		l.metricProxies = defaultMetricProxies
-	}
+	l.metricProxies = defaultMetricProxies
 }
 
 // Init initializes loader for a load task, but not start Process.
@@ -273,45 +264,25 @@ func (l *LightningLoader) runLightning(ctx context.Context, cfg *lcfg.Config) (e
 	}()
 
 	var opts []lserver.Option
-	if l.cfg.MetricsFactory != nil {
-		// this branch means dataflow engine has set a Factory, the Factory itself
-		// will register and deregister metrics, but lightning will expect the
-		// register and deregister at the beginning and end of its lifetime.
-		// So we use dataflow engine's Factory to register, and use dataflow engine's
-		// global metrics to manually deregister.
-		opts = append(opts,
-			lserver.WithPromFactory(
-				promutil.NewWrappingFactory(
-					l.cfg.MetricsFactory,
-					"",
-					prometheus.Labels{"task": l.cfg.Name, "source_id": l.cfg.SourceID},
-				)),
-			lserver.WithPromRegistry(enginepromutil.GetGlobalMetricRegistry()))
-	} else {
-		registry := prometheus.DefaultGatherer.(prometheus.Registerer)
-		failpoint.Inject("DontUnregister", func() {
-			registry = promutil.NewOnlyRegRegister(registry)
-		})
+	registry := prometheus.DefaultGatherer.(prometheus.Registerer)
+	failpoint.Inject("DontUnregister", func() {
+		registry = promutil.NewOnlyRegRegister(registry)
+	})
 
-		opts = append(opts,
-			lserver.WithPromFactory(
-				promutil.NewWrappingFactory(
-					tidbpromutil.NewDefaultFactory(),
-					"",
-					prometheus.Labels{"task": l.cfg.Name, "source_id": l.cfg.SourceID},
-				),
+	opts = append(opts,
+		lserver.WithPromFactory(
+			promutil.NewWrappingFactory(
+				tidbpromutil.NewDefaultFactory(),
+				"",
+				prometheus.Labels{"task": l.cfg.Name, "source_id": l.cfg.SourceID},
 			),
-			lserver.WithPromRegistry(registry))
-	}
+		),
+		lserver.WithPromRegistry(registry))
 	if l.cfg.ExtStorage != nil {
 		opts = append(opts,
 			lserver.WithDumpFileStorage(l.cfg.ExtStorage))
 	}
-	if l.cfg.FrameworkLogger != nil {
-		opts = append(opts, lserver.WithLogger(l.cfg.FrameworkLogger))
-	} else {
-		opts = append(opts, lserver.WithLogger(l.logger.Logger))
-	}
+	opts = append(opts, lserver.WithLogger(l.logger.Logger))
 
 	var hasDup atomic.Bool
 	if l.cfg.LoaderConfig.ImportMode == config.LoadModePhysical {
