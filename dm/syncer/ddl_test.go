@@ -936,12 +936,12 @@ func TestProcessOneDDLSkipEventReason(t *testing.T) {
 	p := parser.New()
 
 	cases := []struct {
-		name           string
-		schema         string
-		sql            string
-		expectReason   string
-		expectTable    string
-		expectSkipped  bool
+		name          string
+		schema        string
+		sql           string
+		expectReason  string
+		expectTable   string
+		expectSkipped bool
 	}{
 		{
 			name:          "builtin skipped DDL",
@@ -991,8 +991,8 @@ func TestProcessOneDDLSkipEventReason(t *testing.T) {
 				originSQL: tc.sql,
 			}
 
-			sqls, err := ddlWorker.processOneDDL(qec, tc.sql)
-			require.NoError(t, err)
+			sqls, runErr := ddlWorker.processOneDDL(qec, tc.sql)
+			require.NoError(t, runErr)
 			if !tc.expectSkipped {
 				require.Equal(t, []string{tc.sql}, sqls)
 				require.Equal(t, 0, recorded.FilterMessage("skip event").Len())
@@ -1072,8 +1072,8 @@ func TestHandleQueryEventSkipFallbackReason(t *testing.T) {
 				lastLocation:  loc,
 			}
 
-			err := ddlWorker.HandleQueryEvent(ev, ec, tc.sql)
-			require.NoError(t, err)
+			runErr := ddlWorker.HandleQueryEvent(ev, ec, tc.sql)
+			require.NoError(t, runErr)
 
 			entries := recorded.FilterMessage("skip event").All()
 			require.Len(t, entries, 1)
