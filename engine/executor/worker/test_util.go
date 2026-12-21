@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/pingcap/log"
-	"github.com/pingcap/tiflow/engine/pkg/clock"
+	"github.com/pingcap/tiflow/pkg/clock"
 	"github.com/pingcap/tiflow/pkg/errors"
 	"go.uber.org/atomic"
 )

@@ -77,6 +77,9 @@ func (m *messageSenderImpl) SendToNode(ctx context.Context, targetNodeID NodeID,
 // MessageRouter alias to p2p.MessageRouter
 type MessageRouter = p2p.MessageRouter
 
+// MessageClientOpt configures an engine message client.
+type MessageClientOpt = func(*p2p.MessageClientConfig)
+
 var defaultClientConfig = &p2p.MessageClientConfig{
 	SendChannelSize:         128,
 	BatchSendInterval:       100 * time.Millisecond, // essentially disables flushing
@@ -88,9 +91,12 @@ var defaultClientConfig = &p2p.MessageClientConfig{
 }
 
 // NewMessageRouter creates a new MessageRouter instance via tiflow p2p API
-func NewMessageRouter(nodeID NodeID, advertisedAddr string) MessageRouter {
+func NewMessageRouter(nodeID NodeID, advertisedAddr string, opts ...MessageClientOpt) MessageRouter {
 	config := *defaultClientConfig // copy
 	config.AdvertisedAddr = advertisedAddr
+	for _, opt := range opts {
+		opt(&config)
+	}
 	return p2p.NewMessageRouter(
 		nodeID,
 		&security.Credential{ /* TLS not supported for now */ },

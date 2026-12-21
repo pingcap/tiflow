@@ -19,6 +19,7 @@ import (
 	frameModel "github.com/pingcap/tiflow/engine/framework/model"
 	engineModel "github.com/pingcap/tiflow/engine/model"
 	"github.com/pingcap/tiflow/engine/pkg/tenant"
+	"github.com/pingcap/tiflow/pkg/promutil"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -126,5 +127,5 @@ func UnregisterWorkerMetrics(workerID frameModel.WorkerID) {
 // The register to it should be only be done by its derived factories from NewFactory4Master, ...
 // And the returned registry can be only used for unregister.
 func GetGlobalMetricRegistry() prometheus.Registerer {
-	return NewOnlyUnregRegister(globalMetricRegistry.registry)
+	return promutil.NewOnlyUnregRegister(globalMetricRegistry.registry)
 }

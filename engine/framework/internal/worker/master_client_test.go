@@ -22,10 +22,10 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/pingcap/tiflow/engine/framework/config"
 	frameModel "github.com/pingcap/tiflow/engine/framework/model"
-	"github.com/pingcap/tiflow/engine/pkg/clock"
 	pkgOrm "github.com/pingcap/tiflow/engine/pkg/orm"
 	ormMock "github.com/pingcap/tiflow/engine/pkg/orm/mock"
 	"github.com/pingcap/tiflow/engine/pkg/p2p"
+	"github.com/pingcap/tiflow/pkg/clock"
 	"github.com/pingcap/tiflow/pkg/errors"
 	"github.com/stretchr/testify/require"
 )

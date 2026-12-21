@@ -26,6 +26,8 @@ type CaptureID = string
 type CaptureInfo struct {
 	ID            CaptureID `json:"id"`
 	AdvertiseAddr string    `json:"address"`
+	// P2PPublicKey authenticates streams from this capture incarnation.
+	P2PPublicKey []byte `json:"p2p-public-key,omitempty"`
 
 	Version        string `json:"version"`
 	GitHash        string `json:"git-hash"`
@@ -46,7 +48,10 @@ func (c *CaptureInfo) Marshal() ([]byte, error) {
 // Unmarshal from binary data.
 func (c *CaptureInfo) Unmarshal(data []byte) error {
 	err := json.Unmarshal(data, c)
-	return cerror.WrapError(cerror.ErrUnmarshalFailed, err)
+	if err != nil {
+		return cerror.ErrUnmarshalFailed.GenWithStackByArgs()
+	}
+	return nil
 }
 
 // ListVersionsFromCaptureInfos returns the version list of the CaptureInfo list.

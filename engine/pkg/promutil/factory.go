@@ -13,31 +13,7 @@
 
 package promutil
 
-import "github.com/prometheus/client_golang/prometheus"
+import "github.com/pingcap/tiflow/pkg/promutil"
 
-// Factory is the interface to create some native prometheus metric
-type Factory interface {
-	// NewCounter works like the function of the same name in the prometheus
-	// package.
-	NewCounter(opts prometheus.CounterOpts) prometheus.Counter
-
-	// NewCounterVec works like the function of the same name in the
-	// prometheus package.
-	NewCounterVec(opts prometheus.CounterOpts, labelNames []string) *prometheus.CounterVec
-
-	// NewGauge works like the function of the same name in the prometheus
-	// package.
-	NewGauge(opts prometheus.GaugeOpts) prometheus.Gauge
-
-	// NewGaugeVec works like the function of the same name in the prometheus
-	// package.
-	NewGaugeVec(opts prometheus.GaugeOpts, labelNames []string) *prometheus.GaugeVec
-
-	// NewHistogram works like the function of the same name in the prometheus
-	// package.
-	NewHistogram(opts prometheus.HistogramOpts) prometheus.Histogram
-
-	// NewHistogramVec works like the function of the same name in the
-	// prometheus package.
-	NewHistogramVec(opts prometheus.HistogramOpts, labelNames []string) *prometheus.HistogramVec
-}
+// Factory is the shared interface used to create Prometheus metrics.
+type Factory = promutil.Factory

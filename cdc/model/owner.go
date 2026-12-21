@@ -42,6 +42,20 @@ const (
 	AdminFinish
 )
 
+// Validate checks that an externally submitted admin job has a supported type.
+// AdminNone and AdminFinish are reserved for internal state transitions.
+func (j *AdminJob) Validate() error {
+	if j == nil {
+		return cerror.ErrAPIInvalidParam.GenWithStack("admin job must not be nil")
+	}
+	switch j.Type {
+	case AdminStop, AdminResume, AdminRemove:
+		return nil
+	default:
+		return cerror.ErrAPIInvalidParam.GenWithStack("invalid admin job type: %d", j.Type)
+	}
+}
+
 // String implements fmt.Stringer interface.
 func (t AdminJobType) String() string {
 	switch t {
@@ -105,7 +119,10 @@ func (tp *TaskPosition) Marshal() (string, error) {
 // Unmarshal unmarshals into *TaskStatus from json marshal byte slice
 func (tp *TaskPosition) Unmarshal(data []byte) error {
 	err := json.Unmarshal(data, tp)
-	return cerror.WrapError(cerror.ErrUnmarshalFailed, err)
+	if err != nil {
+		return cerror.ErrUnmarshalFailed.GenWithStackByArgs()
+	}
+	return nil
 }
 
 // String implements fmt.Stringer interface.
@@ -224,7 +241,10 @@ func (ts *TaskStatus) Marshal() (string, error) {
 // Unmarshal unmarshals into *TaskStatus from json marshal byte slice
 func (ts *TaskStatus) Unmarshal(data []byte) error {
 	err := json.Unmarshal(data, ts)
-	return cerror.WrapError(cerror.ErrUnmarshalFailed, err)
+	if err != nil {
+		return cerror.ErrUnmarshalFailed.GenWithStackByArgs()
+	}
+	return nil
 }
 
 // Clone returns a deep-clone of the struct
@@ -294,7 +314,10 @@ func (status *ChangeFeedStatus) Marshal() (string, error) {
 // Unmarshal unmarshals into *ChangeFeedStatus from json marshal byte slice
 func (status *ChangeFeedStatus) Unmarshal(data []byte) error {
 	err := json.Unmarshal(data, status)
-	return cerror.WrapError(cerror.ErrUnmarshalFailed, err)
+	if err != nil {
+		return cerror.ErrUnmarshalFailed.GenWithStackByArgs()
+	}
+	return nil
 }
 
 // ProcInfoSnap holds most important replication information of a processor

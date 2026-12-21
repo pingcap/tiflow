@@ -9,6 +9,8 @@ CDC_BINARY=cdc.test
 SINK_TYPE=$1
 TLS_DIR=$(cd $CUR/../_certificates && pwd)
 MAX_RETRIES=20
+export TICDC_USER=ticdc
+export TICDC_PASSWORD=ticdc_secret
 
 function run() {
 	# storage and kafka are the same as mysql
@@ -68,6 +70,7 @@ function run() {
 
 	python3 $CUR/util/test_case.py check_health $TLS_DIR
 	python3 $CUR/util/test_case.py get_status $TLS_DIR
+	python3 $CUR/util/test_case.py check_authentication $TLS_DIR
 
 	run_sql "CREATE table test.t1(id int primary key, val int);" ${TLS_TIDB_HOST} ${TLS_TIDB_PORT} \
 		--ssl-ca=$TLS_DIR/ca.pem \
@@ -80,6 +83,7 @@ function run() {
 	ensure $MAX_RETRIES check_changefeed_state "https://${TLS_PD_HOST}:${TLS_PD_PORT}" "changefeed-test2" "normal" "null" ${TLS_DIR}
 	ensure $MAX_RETRIES check_changefeed_state "https://${TLS_PD_HOST}:${TLS_PD_PORT}" "changefeed-test3" "normal" "null" ${TLS_DIR}
 	ensure $MAX_RETRIES check_changefeed_state "https://${TLS_PD_HOST}:${TLS_PD_PORT}" "changefeed-test4" "normal" "null" ${TLS_DIR}
+	python3 $CUR/util/test_case.py invalid_admin_jobs $TLS_DIR
 
 	# test processor query with no attached tables
 	#TODO: comment this test temporary

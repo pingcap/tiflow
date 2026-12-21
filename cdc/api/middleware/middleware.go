@@ -14,6 +14,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/pingcap/tiflow/cdc/model"
 	"github.com/pingcap/tiflow/pkg/config"
 	"github.com/pingcap/tiflow/pkg/errors"
+	"github.com/pingcap/tiflow/pkg/security"
 	"github.com/pingcap/tiflow/pkg/upstream"
 	"go.uber.org/zap"
 )
@@ -114,19 +116,36 @@ func CheckServerReadyMiddleware(capture capture.Capture) gin.HandlerFunc {
 	}
 }
 
-// AuthenticateMiddleware authenticates the request by query upstream TiDB.
+// AuthenticateMiddleware authenticates allowed users against upstream TiDB.
 func AuthenticateMiddleware(capture capture.Capture) gin.HandlerFunc {
+	return authenticateMiddleware(func() (tidbUserVerifier, error) {
+		return getUpstream(capture)
+	})
+}
+
+type tidbUserVerifier interface {
+	VerifyTiDBUser(context.Context, string, string) error
+}
+
+func authenticateMiddleware(getVerifier func() (tidbUserVerifier, error)) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		serverCfg := config.GetGlobalServerConfig()
 		if serverCfg.Security.ClientUserRequired {
-			up, err := getUpstream(capture)
+			if _, _, ok := ctx.Request.BasicAuth(); !ok {
+				err := errors.ErrCredentialNotFound.GenWithStackByArgs(
+					"please specify the user and password via authorization header")
+				ctx.IndentedJSON(http.StatusUnauthorized, model.NewHTTPError(err))
+				ctx.Abort()
+				return
+			}
+			up, err := getVerifier()
 			if err != nil {
 				_ = ctx.Error(err)
 				ctx.Abort()
 				return
 			}
 
-			if err := verify(ctx, up); err != nil {
+			if err := verify(ctx, up, serverCfg.Security); err != nil {
 				ctx.IndentedJSON(http.StatusUnauthorized, model.NewHTTPError(err))
 				ctx.Abort()
 				return
@@ -144,18 +163,13 @@ func getUpstream(capture capture.Capture) (*upstream.Upstream, error) {
 	return m.GetDefaultUpstream()
 }
 
-func verify(ctx *gin.Context, up *upstream.Upstream) error {
+func verify(ctx *gin.Context, up tidbUserVerifier, securityCfg *security.Credential) error {
 	// get the username and password from the authorization header
-	username, password, ok := ctx.Request.BasicAuth()
-	if !ok {
-		errMsg := "please specify the user and password via authorization header"
-		return errors.ErrCredentialNotFound.GenWithStackByArgs(errMsg)
-	}
+	username, password, _ := ctx.Request.BasicAuth()
 
 	allowed := false
-	serverCfg := config.GetGlobalServerConfig()
-	for _, user := range serverCfg.Security.ClientAllowedUser {
-		if user == username {
+	for _, user := range securityCfg.ClientAllowedUser {
+		if user == username && username != "" {
 			allowed = true
 			break
 		}

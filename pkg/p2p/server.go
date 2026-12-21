@@ -15,6 +15,7 @@ package p2p
 
 import (
 	"context"
+	"crypto/rand"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	gRPCPeer "google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 )
@@ -41,6 +43,8 @@ const (
 
 // MessageServerConfig stores configurations for the MessageServer
 type MessageServerConfig struct {
+	// PeerPublicKeyResolver must resolve registered capture identities. Nil rejects all remote streams.
+	PeerPublicKeyResolver PeerPublicKeyResolver `json:"-"`
 	// The maximum number of entries to be cached for topics with no handler registered
 	MaxPendingMessageCountPerTopic int
 	// The maximum number of unhandled internal tasks for the main thread.
@@ -159,6 +163,8 @@ type MessageServer struct {
 	closeCh   chan struct{}
 
 	config *MessageServerConfig // read only
+	// Initialized to verifyStreamIdentity; tests may replace it to isolate transport behavior.
+	authenticateStream func(context.Context, *p2p.StreamMeta, []byte) error
 }
 
 type taskOnMessageBatch struct {
@@ -198,7 +204,7 @@ type taskDebugDelay struct {
 
 // NewMessageServer creates a new MessageServer
 func NewMessageServer(serverID NodeID, config *MessageServerConfig) *MessageServer {
-	return &MessageServer{
+	m := &MessageServer{
 		serverID:        serverID,
 		handlers:        make(map[string]workerpool.EventHandle),
 		peers:           make(map[string]*cdcPeer),
@@ -209,6 +215,8 @@ func NewMessageServer(serverID NodeID, config *MessageServerConfig) *MessageServ
 		closeCh:         make(chan struct{}),
 		config:          config,
 	}
+	m.authenticateStream = m.verifyStreamIdentity
+	return m
 }
 
 // Run starts the MessageServer's worker goroutines.
@@ -693,15 +701,28 @@ func (m *MessageServer) receiveLocalMessage(ctx context.Context, localCh <-chan 
 // SendMessage implements the gRPC call SendMessage.
 func (m *MessageServer) SendMessage(stream p2p.CDCPeerToPeer_SendMessageServer) error {
 	ctx := stream.Context()
+	challenge := make([]byte, streamChallengeSize)
+	if _, err := rand.Read(challenge); err != nil {
+		return status.Error(codes.Internal, "could not create peer stream challenge")
+	}
+	if err := stream.SendHeader(metadata.Pairs(streamChallengeHeader, string(challenge))); err != nil {
+		return err
+	}
 	packet, err := stream.Recv()
 	if err != nil {
 		return errors.Trace(err)
 	}
-
 	if err := m.verifyStreamMeta(packet.Meta); err != nil {
 		msg := errorToRPCResponse(err)
 		_ = stream.Send(&msg)
 		return errors.Trace(err)
+	}
+	// Authentication must finish before registering a peer or inspecting its epoch.
+	authCtx, cancelAuth := context.WithTimeout(ctx, streamHandshakeTimeout)
+	authErr := m.authenticateStream(authCtx, packet.Meta, challenge)
+	cancelAuth()
+	if authErr != nil {
+		return authErr
 	}
 
 	metricsServerStreamCount := serverStreamCount.With(prometheus.Labels{
@@ -884,7 +905,9 @@ func (m *MessageServer) handleMessage(ctx context.Context, streamMeta *p2p.Strea
 	m.peerLock.RLock()
 	peer, ok := m.peers[streamMeta.SenderId]
 	m.peerLock.RUnlock()
-	if !ok || peer.Epoch != streamMeta.GetEpoch() {
+	// Epoch equality alone does not identify the accepted stream: a rejected
+	// duplicate can claim the same epoch and must not be allowed to send messages.
+	if !ok || peer.sender.GetStreamMeta() != streamMeta {
 		log.Debug("p2p: message without corresponding peer",
 			zap.String("topic", entry.GetTopic()),
 			zap.Int64("seq", entry.GetSequence()))
@@ -931,7 +954,7 @@ func (m *MessageServer) handleMessage(ctx context.Context, streamMeta *p2p.Strea
 }
 
 func (m *MessageServer) verifyStreamMeta(streamMeta *p2p.StreamMeta) error {
-	if streamMeta == nil {
+	if streamMeta == nil || streamMeta.SenderId == "" || streamMeta.Epoch < 0 {
 		return cerror.ErrPeerMessageIllegalMeta.GenWithStackByArgs()
 	}
 

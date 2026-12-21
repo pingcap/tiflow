@@ -112,6 +112,7 @@ tikv-server \
 	-A ${TLS_TIKV_HOST}:${TLS_TIKV_PORT} \
 	--status-addr ${TLS_TIKV_HOST}:${TLS_TIKV_STATUS_PORT} \
 	--log-file "$OUT_DIR/tikv_tls.log" \
+	--log-level info \
 	-C "$OUT_DIR/tikv-config-tls.toml" \
 	-s "$OUT_DIR/tikv_tls" &>$OUT_DIR/tikv_tls.stdout &
 
