@@ -24,9 +24,11 @@ import (
 	"go.uber.org/zap"
 )
 
-type visiter struct{}
+type vectorColumnVisitor struct {
+	converted bool
+}
 
-func (f *visiter) Enter(n ast.Node) (node ast.Node, skipChildren bool) {
+func (f *vectorColumnVisitor) Enter(n ast.Node) (node ast.Node, skipChildren bool) {
 	switch v := n.(type) {
 	case *ast.ColumnDef:
 		if v.Tp != nil {
@@ -37,13 +39,14 @@ func (f *visiter) Enter(n ast.Node) (node ast.Node, skipChildren bool) {
 				v.Tp.SetCollate("")
 				v.Tp.SetFlen(-1)
 				v.Options = []*ast.ColumnOption{} // clear COMMENT
+				f.converted = true
 			}
 		}
 	}
 	return n, false
 }
 
-func (f *visiter) Leave(n ast.Node) (node ast.Node, ok bool) {
+func (f *vectorColumnVisitor) Leave(n ast.Node) (node ast.Node, ok bool) {
 	return n, true
 }
 
@@ -53,10 +56,15 @@ func formatQuery(sql string) string {
 	if err != nil {
 		log.Error("format query parse one stmt failed", zap.Error(err))
 	}
-	stmt.Accept(&visiter{})
+	visitor := &vectorColumnVisitor{}
+	stmt.Accept(visitor)
+	if !visitor.converted {
+		return sql
+	}
 
+	// Keep TiDB-specific syntax in the special comments added by the owner.
 	buf := new(bytes.Buffer)
-	restoreCtx := format.NewRestoreCtx(format.DefaultRestoreFlags, buf)
+	restoreCtx := format.NewRestoreCtx(format.DefaultRestoreFlags|format.RestoreTiDBSpecialComment, buf)
 	if err = stmt.Restore(restoreCtx); err != nil {
 		log.Error("format query restore failed", zap.Error(err))
 	}
