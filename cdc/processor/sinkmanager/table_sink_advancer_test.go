@@ -565,6 +565,32 @@ func (suite *tableSinkAdvancerSuite) TestTryAdvanceWhenExceedAvailableMem() {
 	require.Equal(suite.T(), uint64(1), batchID.Load())
 }
 
+func (suite *tableSinkAdvancerSuite) TestDeferredFlushAtFilteredTxnEnd() {
+	t := suite.T()
+	quota := suite.genMemQuota(requestMemSize)
+	defer quota.Close()
+	task, sink := suite.genSinkTask()
+	advancer := newTableSinkAdvancer(task, false, quota, requestMemSize)
+
+	// Resume after a different transaction at the same commit timestamp.
+	advancer.lastPos = sorter.Position{StartTs: 100, CommitTs: 200}
+	advancer.tryMoveToNextTxn(200)
+	advancer.appendEvents([]*model.RowChangedEvent{
+		{StartTs: 101, CommitTs: 200},
+	}, requestMemSize+1)
+	require.NoError(t, advancer.tryAdvanceAndAcquireMem(false, false))
+	require.Empty(t, sink.GetEvents())
+
+	// The last row is filtered. Its sorter position alone must trigger the flush.
+	advancer.lastPos = sorter.Position{StartTs: 101, CommitTs: 200}
+	require.NoError(t, advancer.tryAdvanceAndAcquireMem(false, true))
+	require.Len(t, sink.GetEvents(), 1)
+	sink.AckAllEvents()
+	advancer.cleanup()
+	quota.Release(suite.testSpan, task.tableSink.getCheckpointTs())
+	require.Zero(t, quota.GetUsedBytes())
+}
+
 // Test Scenario:
 // We receive some events and reach the max update interval size.
 // We should advance the table sink.
