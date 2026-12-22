@@ -86,7 +86,7 @@ require (
 	github.com/pingcap/errors v0.11.5-0.20260508054701-306e305bcf41
 	github.com/pingcap/failpoint v0.0.0-20240528011301-b51a646c7c86
 	github.com/pingcap/kvproto v0.0.0-20261016101550-f8ad079c8e98
-	github.com/pingcap/log v1.1.1-0.20261007233122-0034994d1a22
+	github.com/pingcap/log v1.1.1-0.20261209131241-bd396e2ca273
 	github.com/pingcap/sysutil v1.0.1-0.20240311050922-ae81ee01f3a5
 	github.com/pingcap/tidb v1.1.0-beta.0.20261027125829-02dffa3bcf3f
 	github.com/pingcap/tidb-dashboard v0.0.0-20240326110213-9768844ff5d7
