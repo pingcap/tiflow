@@ -57,7 +57,7 @@ func TestRoutesRequireAuthentication(t *testing.T) {
 			continue
 		}
 		t.Run(route.Method+route.Path, func(t *testing.T) {
-			req := httptest.NewRequest(route.Method, route.Path, nil)
+			req := httptest.NewRequestWithContext(t.Context(), route.Method, route.Path, nil)
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
 			require.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
@@ -104,7 +104,7 @@ func TestServerConfigAuthenticationUpstreamUnavailable(t *testing.T) {
 	cp.EXPECT().GetUpstreamManager().Return(manager, nil)
 	router := gin.New()
 	RegisterRoutes(router, cp, nil)
-	req := httptest.NewRequest(http.MethodGet, "/config", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/config", nil)
 	req.SetBasicAuth("ticdc", "test-password")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)

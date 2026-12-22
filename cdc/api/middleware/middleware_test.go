@@ -125,7 +125,7 @@ func TestAuthenticateMiddleware(t *testing.T) {
 			if method == "" {
 				method = http.MethodPost
 			}
-			req := httptest.NewRequest(method, "/test", nil)
+			req := httptest.NewRequestWithContext(t.Context(), method, "/test", nil)
 			if tc.username != "" || tc.password != "" {
 				req.SetBasicAuth(tc.username, tc.password)
 			}

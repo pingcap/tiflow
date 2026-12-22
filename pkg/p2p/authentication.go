@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Package p2p provides peer-to-peer messaging over gRPC.
 package p2p
 
 import (

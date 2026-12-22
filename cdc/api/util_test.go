@@ -27,6 +27,7 @@ func TestHandleOwnerJobRejectsInvalidType(t *testing.T) {
 	t.Parallel()
 	for _, typ := range []model.AdminJobType{model.AdminNone, model.AdminFinish, -1, 5, 100} {
 		t.Run(typ.String(), func(t *testing.T) {
+			t.Parallel()
 			// No capture is needed: validation must happen before accessing the owner.
 			err := HandleOwnerJob(context.Background(), nil, model.AdminJob{
 				CfID: model.DefaultChangeFeedID("test-changefeed"),

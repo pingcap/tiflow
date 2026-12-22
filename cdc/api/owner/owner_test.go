@@ -68,6 +68,7 @@ func TestChangefeedAdminRejectsInvalidJobType(t *testing.T) {
 		"9223372036854775807", "-9223372036854775808", "9223372036854775808",
 	} {
 		t.Run(typ, func(t *testing.T) {
+			t.Parallel()
 			// Invalid input must be rejected before looking up or enqueueing to the owner.
 			cp := mock_capture.NewMockCapture(gomock.NewController(t))
 			h := &ownerAPI{capture: cp}
@@ -75,7 +76,7 @@ func TestChangefeedAdminRejectsInvalidJobType(t *testing.T) {
 				api.OpVarAdminJob:     {typ},
 				api.OpVarChangefeedID: {"test-changefeed"},
 			}
-			req := httptest.NewRequest(http.MethodPost, "/capture/owner/admin", strings.NewReader(form.Encode()))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/capture/owner/admin", strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			w := httptest.NewRecorder()
 			h.handleChangefeedAdmin(w, req)
@@ -89,6 +90,7 @@ func TestChangefeedAdminAcceptsSupportedJobs(t *testing.T) {
 	t.Parallel()
 	for _, typ := range []model.AdminJobType{model.AdminStop, model.AdminResume, model.AdminRemove} {
 		t.Run(typ.String(), func(t *testing.T) {
+			t.Parallel()
 			ctrl := gomock.NewController(t)
 			cp := mock_capture.NewMockCapture(ctrl)
 			o := mock_owner.NewMockOwner(ctrl)
@@ -101,7 +103,7 @@ func TestChangefeedAdminAcceptsSupportedJobs(t *testing.T) {
 				api.OpVarAdminJob:     {strconv.Itoa(int(typ))},
 				api.OpVarChangefeedID: {"test-changefeed"},
 			}
-			req := httptest.NewRequest(http.MethodPost, "/capture/owner/admin", strings.NewReader(form.Encode()))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/capture/owner/admin", strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			w := httptest.NewRecorder()
 			(&ownerAPI{capture: cp}).handleChangefeedAdmin(w, req)
