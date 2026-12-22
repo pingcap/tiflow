@@ -107,7 +107,7 @@ require (
 	github.com/swaggo/swag v1.16.3
 	github.com/syndtr/goleveldb v1.0.1-0.20210305035536-64b5b1c73954
 	github.com/thanhpk/randstr v1.0.6
-	github.com/tikv/client-go/v2 v2.0.8-0.20261027104816-348a939fb4b6
+	github.com/tikv/client-go/v2 v2.0.8-0.20261119030029-ece99a429c1b
 	github.com/tikv/pd v1.1.0-beta.0.20260611085009-4ae8cc5777be
 	github.com/tikv/pd/client v0.0.0-20261028135905-3150b0b95aa1
 	github.com/tinylib/msgp v1.1.6
