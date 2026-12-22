@@ -303,6 +303,12 @@ func TestGetApproximateMid(t *testing.T) {
 	data, err = GetApproximateMidBySize(ctx, conn, "test", "test_utils", tableInfo.Columns, "2222", []any{"aaaa"}, 20)
 	require.NoError(t, err)
 	require.Nil(t, data)
+
+	rows = sqlmock.NewRows([]string{"a", "b"}).AddRow(nil, "10")
+	mock.ExpectQuery("SELECT `a`, `b` FROM `test`\\.`test_utils` WHERE 2222.* LIMIT 1 OFFSET 10*").WithArgs("aaaa").WillReturnRows(rows)
+	data, err = GetApproximateMidBySize(ctx, conn, "test", "test_utils", tableInfo.Columns, "2222", []any{"aaaa"}, 20)
+	require.NoError(t, err)
+	require.Nil(t, data)
 }
 
 func TestGenerateSQLs(t *testing.T) {

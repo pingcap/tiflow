@@ -831,7 +831,7 @@ func GetApproximateMidBySize(ctx context.Context, db *sql.DB, schema, table stri
 	defer rows.Close()
 	columns := make([]interface{}, len(indexColumns))
 	for i := range columns {
-		columns[i] = new(string)
+		columns[i] = new(sql.NullString)
 	}
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
@@ -846,7 +846,11 @@ func GetApproximateMidBySize(ctx context.Context, db *sql.DB, schema, table stri
 	}
 	columnValues := make(map[string]string)
 	for i, column := range columns {
-		columnValues[indexColumns[i].Name.O] = *column.(*string)
+		value := column.(*sql.NullString)
+		if !value.Valid {
+			return nil, nil
+		}
+		columnValues[indexColumns[i].Name.O] = value.String
 	}
 	return columnValues, nil
 }
