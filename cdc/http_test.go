@@ -22,10 +22,94 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang/mock/gomock"
 	"github.com/pingcap/failpoint"
 	"github.com/pingcap/tiflow/cdc/capture"
+	mock_capture "github.com/pingcap/tiflow/cdc/capture/mock"
+	"github.com/pingcap/tiflow/pkg/config"
+	"github.com/pingcap/tiflow/pkg/upstream"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRoutesRequireAuthentication(t *testing.T) {
+	originalConfig := config.GetGlobalServerConfig()
+	t.Cleanup(func() { config.StoreGlobalServerConfig(originalConfig) })
+	cfg := originalConfig.Clone()
+	cfg.Security.ClientUserRequired = true
+	cfg.Security.ClientAllowedUser = []string{"ticdc"}
+	config.StoreGlobalServerConfig(cfg)
+
+	cp := mock_capture.NewMockCapture(gomock.NewController(t))
+	cp.EXPECT().IsReady().Return(true).AnyTimes()
+	// No upstream lookup, forwarding or API handler may run before authentication.
+	router := gin.New()
+	RegisterRoutes(router, cp, nil)
+	publicPaths := map[string]bool{
+		"/status":        true,
+		"/metrics":       true,
+		"/api/v1/status": true,
+		"/api/v1/health": true,
+		"/api/v2/status": true,
+		"/api/v2/health": true,
+	}
+	for _, route := range router.Routes() {
+		if publicPaths[route.Path] {
+			continue
+		}
+		t.Run(route.Method+route.Path, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), route.Method, route.Path, nil)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			require.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
+		})
+	}
+}
+
+func TestServerConfigResponseRedactsSecrets(t *testing.T) {
+	previous := config.GetGlobalServerConfig()
+	cfg := previous.Clone()
+	cfg.Security.ClientUserRequired = false
+	cfg.Security.ClientAllowedUser = []string{"allowed-user-sentinel"}
+	cfg.Security.KeyPath = "/private/key-sentinel"
+	cfg.Debug.CDCV2.MetaStoreConfig.URI = "mysql://user:meta-password-sentinel@localhost:3306/cdc"
+	cfg.DataDir = "/private/data-sentinel"
+	config.StoreGlobalServerConfig(cfg)
+	defer config.StoreGlobalServerConfig(previous)
+
+	router := gin.New()
+	RegisterRoutes(router, mock_capture.NewMockCapture(gomock.NewController(t)), nil)
+	w := httptest.NewRecorder()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "/config", nil)
+	require.NoError(t, err)
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	for _, secret := range []string{"allowed-user-sentinel", "key-sentinel", "meta-password-sentinel", "data-sentinel"} {
+		require.NotContains(t, w.Body.String(), secret)
+	}
+	require.Contains(t, cfg.Debug.CDCV2.MetaStoreConfig.URI, "meta-password-sentinel")
+}
+
+func TestServerConfigAuthenticationUpstreamUnavailable(t *testing.T) {
+	previous := config.GetGlobalServerConfig()
+	cfg := previous.Clone()
+	cfg.Security.ClientUserRequired = true
+	cfg.Security.ClientAllowedUser = []string{"ticdc"}
+	config.StoreGlobalServerConfig(cfg)
+	t.Cleanup(func() { config.StoreGlobalServerConfig(previous) })
+
+	manager := upstream.NewManager(context.Background(), upstream.CaptureTopologyCfg{})
+	t.Cleanup(manager.Close)
+	cp := mock_capture.NewMockCapture(gomock.NewController(t))
+	cp.EXPECT().IsReady().Return(true).AnyTimes()
+	cp.EXPECT().GetUpstreamManager().Return(manager, nil)
+	router := gin.New()
+	RegisterRoutes(router, cp, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/config", nil)
+	req.SetBasicAuth("ticdc", "test-password")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+}
 
 type testCase struct {
 	url    string

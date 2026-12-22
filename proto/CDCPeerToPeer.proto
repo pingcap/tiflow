@@ -49,6 +49,9 @@ message StreamMeta {
   string receiver_id = 2;
   int64 epoch = 3; // monotonically increasing between two given node processes.
 
+  // Ed25519 signature over the server's fresh challenge and the unsigned metadata.
+  bytes signature = 4;
+
   // fields required for compatibility check
   string client_version = 50;
 

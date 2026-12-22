@@ -15,6 +15,8 @@ package capture
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"os"
@@ -232,6 +234,10 @@ func (c *captureImpl) reset(ctx context.Context) (*vars.GlobalVars, error) {
 	if err != nil {
 		deployPath = ""
 	}
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
 	c.info = &model.CaptureInfo{
 		ID:             uuid.New().String(),
 		AdvertiseAddr:  c.config.AdvertiseAddr,
@@ -239,6 +245,7 @@ func (c *captureImpl) reset(ctx context.Context) (*vars.GlobalVars, error) {
 		GitHash:        version.GitHash,
 		DeployPath:     deployPath,
 		StartTimestamp: time.Now().Unix(),
+		P2PPublicKey:   publicKey,
 	}
 
 	if c.upstreamManager != nil {
@@ -267,10 +274,22 @@ func (c *captureImpl) reset(ctx context.Context) (*vars.GlobalVars, error) {
 		c.MessageRouter = nil
 	}
 	messageServerConfig := c.config.Debug.Messages.ToMessageServerConfig()
+	messageServerConfig.PeerPublicKeyResolver = func(ctx context.Context, senderID p2p.NodeID) (ed25519.PublicKey, error) {
+		info, err := c.EtcdClient.GetCaptureInfo(ctx, senderID)
+		if err != nil {
+			return nil, err
+		}
+		if info == nil || info.ID != senderID {
+			return nil, errors.New("peer identity does not match its registry entry")
+		}
+		return ed25519.PublicKey(info.P2PPublicKey), nil
+	}
 	c.MessageServer = p2p.NewMessageServer(c.info.ID, messageServerConfig)
 	c.grpcService.Reset(c.MessageServer)
 
 	messageClientConfig := c.config.Debug.Messages.ToMessageClientConfig()
+	messageClientConfig.PrivateKey = privateKey
+	messageClientConfig.PeerPublicKeyResolver = messageServerConfig.PeerPublicKeyResolver
 
 	// Puts the advertise-addr of the local node to the client config.
 	// This is for metrics purpose only, so that the receiver knows which

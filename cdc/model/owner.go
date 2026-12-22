@@ -42,6 +42,20 @@ const (
 	AdminFinish
 )
 
+// Validate checks that an externally submitted admin job has a supported type.
+// AdminNone and AdminFinish are reserved for internal state transitions.
+func (j *AdminJob) Validate() error {
+	if j == nil {
+		return cerror.ErrAPIInvalidParam.GenWithStack("admin job must not be nil")
+	}
+	switch j.Type {
+	case AdminStop, AdminResume, AdminRemove:
+		return nil
+	default:
+		return cerror.ErrAPIInvalidParam.GenWithStack("invalid admin job type: %d", j.Type)
+	}
+}
+
 // String implements fmt.Stringer interface.
 func (t AdminJobType) String() string {
 	switch t {

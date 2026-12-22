@@ -70,6 +70,7 @@ func (s *messageRouterTestSuite) addServer(ctx context.Context, t *testing.T, id
 
 	grpcServer := grpc.NewServer()
 	newServer := NewMessageServer(id, defaultServerConfig4Testing)
+	newServer.authenticateStream = func(context.Context, *p2p.StreamMeta, []byte) error { return nil }
 	p2p.RegisterCDCPeerToPeerServer(grpcServer, newServer)
 
 	ctx, cancel := context.WithCancel(ctx)

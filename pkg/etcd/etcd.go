@@ -110,6 +110,8 @@ type OwnerCaptureInfoClient interface {
 type CDCEtcdClient interface {
 	OwnerCaptureInfoClient
 
+	GetCaptureInfo(context.Context, string) (*model.CaptureInfo, error)
+
 	GetClusterID() string
 
 	GetEtcdClient() *Client
