@@ -191,12 +191,12 @@ func TestBasicTableUtilOperation(t *testing.T) {
 
 	equal, cmp, err = CompareData(data4, data1, orderKeyCols, columns, "")
 	require.NoError(t, err)
-	require.EqualValues(t, cmp, 0)
+	require.EqualValues(t, cmp, -1)
 	require.False(t, equal)
 
 	equal, cmp, err = CompareData(data1, data4, orderKeyCols, columns, "")
 	require.NoError(t, err)
-	require.EqualValues(t, cmp, 0)
+	require.EqualValues(t, cmp, 1)
 	require.False(t, equal)
 
 	equal, cmp, err = CompareData(data5, data4, orderKeyCols, columns, "")
@@ -745,5 +745,31 @@ func TestCompareTableWithDiffernetIndexOrFK(t *testing.T) {
 		isEqual, isSkip := CompareStruct([]*model.TableInfo{upstreamTbl}, downstreamTbl)
 		require.Equal(t, tc.isSkip, isSkip)
 		require.Equal(t, tc.isEqual, isEqual)
+	}
+}
+
+func TestCompareDataNullStringOrderKey(t *testing.T) {
+	tableInfo, err := GetTableInfoBySQL("CREATE TABLE test.t (k VARCHAR(10), v INT, UNIQUE KEY (k))", parser.New())
+	require.NoError(t, err)
+	orderKeyCols := tableInfo.Columns[:1]
+
+	row := func(key *dbutil.ColumnData, value string) map[string]*dbutil.ColumnData {
+		return map[string]*dbutil.ColumnData{"k": key, "v": {Data: []byte(value)}}
+	}
+	null := &dbutil.ColumnData{IsNull: true}
+	empty := &dbutil.ColumnData{Data: []byte("")}
+
+	for _, test := range []struct {
+		upstream, downstream map[string]*dbutil.ColumnData
+		cmp                  int
+	}{
+		{row(null, "1"), row(empty, "1"), -1},
+		{row(empty, "1"), row(null, "1"), 1},
+		{row(null, "1"), row(null, "2"), 0},
+	} {
+		equal, cmp, err := CompareData(test.upstream, test.downstream, orderKeyCols, tableInfo.Columns, "")
+		require.NoError(t, err)
+		require.False(t, equal)
+		require.Equal(t, test.cmp, cmp)
 	}
 }

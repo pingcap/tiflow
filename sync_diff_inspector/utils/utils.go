@@ -715,7 +715,18 @@ func CompareData(map1, map2 map[string]*dbutil.ColumnData, orderKeyCols, columns
 			return
 		}
 
-		if NeedQuotes(col.FieldType.GetType()) {
+		if data1.IsNull || data2.IsNull {
+			if data1.IsNull && data2.IsNull {
+				continue
+			}
+
+			if data1.IsNull {
+				cmp = -1
+			} else {
+				cmp = 1
+			}
+			break
+		} else if NeedQuotes(col.FieldType.GetType()) {
 			strData1 := types.NewCollationStringDatum(string(data1.Data), collation)
 			strData2 := types.NewCollationStringDatum(string(data2.Data), collation)
 			cmp, err = strData1.Compare(dummyCtx, &strData2, collator)
@@ -725,17 +736,6 @@ func CompareData(map1, map2 map[string]*dbutil.ColumnData, orderKeyCols, columns
 
 			if cmp == 0 {
 				continue
-			}
-			break
-		} else if data1.IsNull || data2.IsNull {
-			if data1.IsNull && data2.IsNull {
-				continue
-			}
-
-			if data1.IsNull {
-				cmp = -1
-			} else {
-				cmp = 1
 			}
 			break
 		}
