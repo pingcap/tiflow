@@ -74,10 +74,7 @@ func RegisterOwnerAPIRoutes(router *gin.Engine, capture capture.Capture) {
 
 	owner.Use(middleware.ErrorHandleMiddleware())
 	owner.Use(middleware.LogMiddleware())
-<<<<<<< HEAD
-=======
 	authenticateMiddleware := middleware.AuthenticateMiddleware(capture)
->>>>>>> a7f23de6c1 (security(ticdc): harden API access and peer authentication (#13042))
 
 	owner.POST("/resign", authenticateMiddleware, gin.WrapF(ownerAPI.handleResignOwner))
 	owner.POST("/admin", authenticateMiddleware, gin.WrapF(ownerAPI.handleChangefeedAdmin))

@@ -46,11 +46,7 @@ func RegisterOpenAPIV2Routes(router *gin.Engine, api OpenAPIV2) {
 
 	v2.GET("health", api.health)
 	v2.GET("status", api.serverStatus)
-<<<<<<< HEAD
-	v2.POST("log", api.setLogLevel)
-=======
 	v2.POST("log", authenticateMiddleware, api.setLogLevel)
->>>>>>> a7f23de6c1 (security(ticdc): harden API access and peer authentication (#13042))
 
 	ownerMiddleware := middleware.ForwardToOwnerMiddleware(api.capture)
 
@@ -69,14 +65,8 @@ func RegisterOpenAPIV2Routes(router *gin.Engine, api OpenAPIV2) {
 
 	// capture apis
 	captureGroup := v2.Group("/captures")
-<<<<<<< HEAD
-	captureGroup.Use(ownerMiddleware)
-	captureGroup.POST("/:capture_id/drain", api.drainCapture)
-	captureGroup.GET("", api.listCaptures)
-=======
 	captureGroup.POST("/:capture_id/drain", authenticateMiddleware, ownerMiddleware, api.drainCapture)
 	captureGroup.GET("", authenticateMiddleware, ownerMiddleware, api.listCaptures)
->>>>>>> a7f23de6c1 (security(ticdc): harden API access and peer authentication (#13042))
 
 	// processor apis
 	processorGroup := v2.Group("/processors")
@@ -95,11 +85,7 @@ func RegisterOpenAPIV2Routes(router *gin.Engine, api OpenAPIV2) {
 
 	// owner apis
 	ownerGroup := v2.Group("/owner")
-<<<<<<< HEAD
-	ownerGroup.Use(ownerMiddleware)
-=======
 	ownerGroup.Use(authenticateMiddleware, ownerMiddleware)
->>>>>>> a7f23de6c1 (security(ticdc): harden API access and peer authentication (#13042))
 	ownerGroup.POST("/resign", api.resignOwner)
 
 	// common APIs

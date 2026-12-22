@@ -72,11 +72,7 @@ func RegisterOpenAPIRoutes(router *gin.Engine, api OpenAPI) {
 	// common API
 	v1.GET("/status", api.ServerStatus)
 	v1.GET("/health", api.Health)
-<<<<<<< HEAD
-	v1.POST("/log", SetLogLevel)
-=======
 	v1.POST("/log", authenticateMiddleware, SetLogLevel)
->>>>>>> a7f23de6c1 (security(ticdc): harden API access and peer authentication (#13042))
 
 	ownerMiddleware := middleware.ForwardToOwnerMiddleware(api.capture)
 
@@ -94,11 +90,7 @@ func RegisterOpenAPIRoutes(router *gin.Engine, api OpenAPI) {
 
 	// owner API
 	ownerGroup := v1.Group("/owner")
-<<<<<<< HEAD
-	ownerGroup.POST("/resign", ownerMiddleware, api.ResignController)
-=======
 	ownerGroup.POST("/resign", authenticateMiddleware, ownerMiddleware, api.ResignController)
->>>>>>> a7f23de6c1 (security(ticdc): harden API access and peer authentication (#13042))
 
 	// processor API
 	processorGroup := v1.Group("/processors")
@@ -108,14 +100,8 @@ func RegisterOpenAPIRoutes(router *gin.Engine, api OpenAPI) {
 
 	// capture API
 	captureGroup := v1.Group("/captures")
-<<<<<<< HEAD
-	captureGroup.Use(ownerMiddleware)
-	captureGroup.GET("", api.ListCapture)
-	captureGroup.PUT("/drain", api.DrainCapture)
-=======
 	captureGroup.GET("", authenticateMiddleware, ownerMiddleware, api.ListCapture)
 	captureGroup.PUT("/drain", authenticateMiddleware, ownerMiddleware, api.DrainCapture)
->>>>>>> a7f23de6c1 (security(ticdc): harden API access and peer authentication (#13042))
 }
 
 // ListChangefeed lists all changgefeeds in cdc cluster

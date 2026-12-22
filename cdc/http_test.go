@@ -22,51 +22,14 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang/mock/gomock"
 	"github.com/pingcap/failpoint"
 	"github.com/pingcap/tiflow/cdc/capture"
+	mock_capture "github.com/pingcap/tiflow/cdc/capture/mock"
+	"github.com/pingcap/tiflow/pkg/config"
+	"github.com/pingcap/tiflow/pkg/upstream"
 	"github.com/stretchr/testify/require"
 )
-
-<<<<<<< HEAD
-=======
-type authTestCapture struct{ capture.Capture }
-
-func (*authTestCapture) IsReady() bool { return true }
-func (*authTestCapture) IsOwner() bool { return true }
-
-func TestManagementRoutesRequireAuthentication(t *testing.T) {
-	previous := config.GetGlobalServerConfig()
-	cfg := previous.Clone()
-	cfg.Security.ClientUserRequired = true
-	cfg.Security.ClientAllowedUser = []string{"allowed-user"}
-	config.StoreGlobalServerConfig(cfg)
-	defer config.StoreGlobalServerConfig(previous)
-
-	router := gin.New()
-	RegisterRoutes(router, &authTestCapture{}, nil)
-	routes := []testCase{
-		{url: "/config", method: http.MethodGet},
-		{url: "/admin/log", method: http.MethodPost},
-		{url: "/capture/owner/admin", method: http.MethodPost},
-		{url: "/capture/owner/resign", method: http.MethodPost},
-		{url: "/capture/owner/rebalance_trigger", method: http.MethodPost},
-		{url: "/capture/owner/move_table", method: http.MethodPost},
-		{url: "/capture/owner/changefeed/query", method: http.MethodPost},
-		{url: "/api/v1/log", method: http.MethodPost},
-		{url: "/api/v2/log", method: http.MethodPost},
-		{url: "/api/v1/owner/resign", method: http.MethodPost},
-		{url: "/api/v2/owner/resign", method: http.MethodPost},
-		{url: "/api/v1/captures/drain", method: http.MethodPut},
-		{url: "/api/v2/captures/capture-1/drain", method: http.MethodPost},
-	}
-	for _, route := range routes {
-		w := httptest.NewRecorder()
-		req, err := http.NewRequestWithContext(context.Background(), route.method, route.url, nil)
-		require.NoError(t, err)
-		router.ServeHTTP(w, req)
-		require.Equal(t, http.StatusUnauthorized, w.Code, route.String())
-	}
-}
 
 func TestRoutesRequireAuthentication(t *testing.T) {
 	originalConfig := config.GetGlobalServerConfig()
@@ -114,7 +77,7 @@ func TestServerConfigResponseRedactsSecrets(t *testing.T) {
 	defer config.StoreGlobalServerConfig(previous)
 
 	router := gin.New()
-	RegisterRoutes(router, &authTestCapture{}, nil)
+	RegisterRoutes(router, mock_capture.NewMockCapture(gomock.NewController(t)), nil)
 	w := httptest.NewRecorder()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "/config", nil)
 	require.NoError(t, err)
@@ -148,7 +111,6 @@ func TestServerConfigAuthenticationUpstreamUnavailable(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
 }
 
->>>>>>> a7f23de6c1 (security(ticdc): harden API access and peer authentication (#13042))
 type testCase struct {
 	url    string
 	method string

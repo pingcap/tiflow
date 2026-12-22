@@ -131,9 +131,6 @@ func authenticateMiddleware(getVerifier func() (tidbUserVerifier, error)) gin.Ha
 	return func(ctx *gin.Context) {
 		serverCfg := config.GetGlobalServerConfig()
 		if serverCfg.Security.ClientUserRequired {
-<<<<<<< HEAD
-			up, err := getUpstream(capture)
-=======
 			if _, _, ok := ctx.Request.BasicAuth(); !ok {
 				err := errors.ErrCredentialNotFound.GenWithStackByArgs(
 					"please specify the user and password via authorization header")
@@ -142,7 +139,6 @@ func authenticateMiddleware(getVerifier func() (tidbUserVerifier, error)) gin.Ha
 				return
 			}
 			up, err := getVerifier()
->>>>>>> a7f23de6c1 (security(ticdc): harden API access and peer authentication (#13042))
 			if err != nil {
 				_ = ctx.Error(err)
 				ctx.Abort()
@@ -169,11 +165,7 @@ func getUpstream(capture capture.Capture) (*upstream.Upstream, error) {
 
 func verify(ctx *gin.Context, up tidbUserVerifier, securityCfg *security.Credential) error {
 	// get the username and password from the authorization header
-	username, password, ok := ctx.Request.BasicAuth()
-	if !ok {
-		errMsg := "please specify the user and password via authorization header"
-		return errors.ErrCredentialNotFound.GenWithStackByArgs(errMsg)
-	}
+	username, password, _ := ctx.Request.BasicAuth()
 
 	allowed := false
 	for _, user := range securityCfg.ClientAllowedUser {
