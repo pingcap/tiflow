@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/phayes/freeport"
 	"github.com/pingcap/tiflow/pkg/security"
 	proto "github.com/pingcap/tiflow/proto/p2p"
 	"github.com/stretchr/testify/require"
@@ -72,9 +71,6 @@ var clientConfig4MockCluster = &MessageClientConfig{
 }
 
 func newMockNode(t *testing.T, id NodeID, resolver PeerPublicKeyResolver) *MockNode {
-	port := freeport.GetPort()
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-
 	ctx, cancel := context.WithCancel(context.Background())
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
@@ -84,8 +80,10 @@ func newMockNode(t *testing.T, id NodeID, resolver PeerPublicKeyResolver) *MockN
 	clientConfig.PrivateKey = privateKey
 	clientConfig.PeerPublicKeyResolver = resolver
 
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
 	ret := &MockNode{
-		Addr:   addr,
+		Addr:   lis.Addr().String(),
 		ID:     id,
 		Server: NewMessageServer(id, &serverConfig),
 		// Note that TLS is disabled.
@@ -100,8 +98,6 @@ func newMockNode(t *testing.T, id NodeID, resolver PeerPublicKeyResolver) *MockN
 	ret.wg.Add(1)
 	go func() {
 		defer ret.wg.Done()
-		lis, err := net.Listen("tcp", addr)
-		require.NoError(t, err)
 		_ = grpcServer.Serve(lis)
 	}()
 
