@@ -106,7 +106,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/syndtr/goleveldb v1.0.1-0.20210305035536-64b5b1c73954
 	github.com/thanhpk/randstr v1.0.6
-	github.com/tikv/client-go/v2 v2.0.8-0.20261026065932-c8df6cb58d57
+	github.com/tikv/client-go/v2 v2.0.8-0.20261029022302-f5ff183a64f6
 	github.com/tikv/pd v1.1.0-beta.0.20240407022249-7179657d129b
 	github.com/tikv/pd/client v0.0.0-20261026064232-6f57b959b168
 	github.com/tinylib/msgp v1.5.0
