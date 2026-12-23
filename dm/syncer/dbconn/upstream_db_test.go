@@ -17,15 +17,52 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/go-mysql-org/go-mysql/replication"
 	"github.com/google/uuid"
 	"github.com/pingcap/check"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	tcontext "github.com/pingcap/tiflow/dm/pkg/context"
+	"github.com/stretchr/testify/require"
 )
+
+func TestGetCharsetAndCollationInfo(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+	sqlConn, err := db.Conn(context.Background())
+	require.NoError(t, err)
+	defer sqlConn.Close()
+	upstream := NewDBConn(nil, conn.NewBaseConnForTest(sqlConn, nil))
+
+	columns := []string{"COLLATION_NAME", "CHARACTER_SET_NAME", "ID", "IS_DEFAULT"}
+	const query = `from INFORMATION_SCHEMA\.COLLATIONS`
+	mock.ExpectQuery(query).WillReturnRows(sqlmock.NewRows(columns).
+		AddRow("utf8mb3_general_ci", "utf8mb3", 33, "Yes").
+		AddRow("utf8mb3_bin", "utf8mb3", 83, "").
+		AddRow("utf8mb4_0900_ai_ci", "utf8mb4", 255, "Yes"))
+	defaults, byID, err := GetCharsetAndCollationInfo(tcontext.Background(), upstream)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"utf8":    "utf8mb3_general_ci",
+		"utf8mb3": "utf8mb3_general_ci",
+		"utf8mb4": "utf8mb4_0900_ai_ci",
+	}, defaults)
+	require.Equal(t, map[int]string{33: "utf8mb3_general_ci", 83: "utf8mb3_bin", 255: "utf8mb4_0900_ai_ci"}, byID)
+
+	// An explicit upstream default takes precedence over the alias.
+	mock.ExpectQuery(query).WillReturnRows(sqlmock.NewRows(columns).
+		AddRow("utf8_general_ci", "utf8", 33, "Yes").
+		AddRow("utf8mb3_bin", "utf8mb3", 83, "Yes"))
+	defaults, _, err = GetCharsetAndCollationInfo(tcontext.Background(), upstream)
+	require.NoError(t, err)
+	require.Equal(t, "utf8_general_ci", defaults["utf8"])
+	require.NoError(t, mock.ExpectationsWereMet())
+}
 
 var _ = check.Suite(&testDBSuite{})
 

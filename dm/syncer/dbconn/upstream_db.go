@@ -20,6 +20,7 @@ import (
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/pingcap/failpoint"
 	"github.com/pingcap/tidb/pkg/parser"
+	"github.com/pingcap/tidb/pkg/parser/charset"
 	tmysql "github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/util/filter"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
@@ -100,6 +101,13 @@ func GetCharsetAndCollationInfo(tctx *tcontext.Context, conn *DBConn) (map[strin
 
 	if err = rows.Close(); err != nil {
 		return nil, nil, terror.DBErrorAdapt(rows.Err(), conn.Scope(), terror.ErrDBDriverError)
+	}
+
+	// MySQL 8 may report only utf8mb3, but the parser normalizes it to utf8.
+	// Keep the upstream spelling and let parsed DDL find the same default.
+	mb3Default := charsetAndDefaultCollation[charset.CharsetUTF8MB3]
+	if mb3Default != "" && charsetAndDefaultCollation[charset.CharsetUTF8] == "" {
+		charsetAndDefaultCollation[charset.CharsetUTF8] = mb3Default
 	}
 	return charsetAndDefaultCollation, idAndCollationMap, err
 }
