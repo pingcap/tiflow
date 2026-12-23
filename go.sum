@@ -1105,8 +1105,13 @@ github.com/tidwall/rtred v0.1.2 h1:exmoQtOLvDoO8ud++6LwVsAMTu0KPzLTUrMln8u1yu8=
 github.com/tidwall/rtred v0.1.2/go.mod h1:hd69WNXQ5RP9vHd7dqekAz+RIdtfBogmglkZSRxCHFQ=
 github.com/tidwall/tinyqueue v0.1.1 h1:SpNEvEggbpyN5DIReaJ2/1ndroY8iyEGxPYxoSaymYE=
 github.com/tidwall/tinyqueue v0.1.1/go.mod h1:O/QNHwrnjqr6IHItYrzoHAKYhBkLI67Q096fQP5zMYw=
+<<<<<<< HEAD
 github.com/tikv/client-go/v2 v2.0.8-0.20260928031501-8edb23f6c7ee h1:R/KBFo6TCJompFfg1AZ0udz9z8AuyRCYE0Aalrc1Zl8=
 github.com/tikv/client-go/v2 v2.0.8-0.20260928031501-8edb23f6c7ee/go.mod h1:U0rq982i6UbAH1LUfc4t2BxZoAWvwW1JkEhGp+yEf3w=
+=======
+github.com/tikv/client-go/v2 v2.0.8-0.20261029022302-f5ff183a64f6 h1:hjXAsUtM1NVVDzLqXxrrcHqUQUKx4JrqyoV468oE/ic=
+github.com/tikv/client-go/v2 v2.0.8-0.20261029022302-f5ff183a64f6/go.mod h1:9PRG3r0nm23DK1lrzneYRFefRRXWYH+8O06rxSrSxRc=
+>>>>>>> 9ed7680e6d (deps(dm): update client-go to retry initial etcd endpoint sync (#13115))
 github.com/tikv/pd v1.1.0-beta.0.20240407022249-7179657d129b h1:t2XoZp4UHrkPpYPsxbRTRVExJnriWlh+ZsDIfpYyd98=
 github.com/tikv/pd v1.1.0-beta.0.20240407022249-7179657d129b/go.mod h1:7HJMdb0O5umNpZIFt8e/wKAcEmH99n2HsYgXX+vZj3k=
 github.com/tikv/pd/client v0.0.0-20260805103528-afa43111d149 h1:q5NgKsvuOdEHspG/pZEpKhWlPLrIfmO8P/lDFjTEdok=
