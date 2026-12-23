@@ -16,6 +16,7 @@ package chunk
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -177,23 +178,38 @@ func (r *Range) buildColumnName(colName string, collation string) string {
 		return nameWithCollate
 	}
 
-	// In test, we may not have table info
-	var columns []*model.ColumnInfo
-	if r.tableInfo != nil {
-		columns = r.tableInfo.Columns
-	}
-
-	// It's ok to do some brute force search.
-	for _, col := range columns {
-		if col.Name.L == strings.ToLower(colName) {
-			if col.FieldType.GetCharset() != charset.CharsetBin {
-				nameWithCollate = fmt.Sprintf("%s COLLATE '%s'", nameWithCollate, collation)
-			}
-			break
-		}
+	if col := r.findColumn(colName); col != nil && col.FieldType.GetCharset() != charset.CharsetBin {
+		nameWithCollate = fmt.Sprintf("%s COLLATE '%s'", nameWithCollate, collation)
 	}
 
 	return nameWithCollate
+}
+
+func (r *Range) findColumn(colName string) *model.ColumnInfo {
+	// In test, we may not have table info
+	if r.tableInfo == nil {
+		return nil
+	}
+
+	// It's ok to do some brute force search.
+	for _, col := range r.tableInfo.Columns {
+		if col.Name.L == strings.ToLower(colName) {
+			return col
+		}
+	}
+
+	return nil
+}
+
+func (r *Range) buildUpperCondition(preConditions []string, colName, symbol, collation string) string {
+	condition := fmt.Sprintf("%s %s ?", r.buildColumnName(colName, collation), symbol)
+	if col := r.findColumn(colName); col != nil && !mysql.HasNotNullFlag(col.GetFlag()) {
+		condition = fmt.Sprintf("%s OR %s IS NULL", condition, dbutil.ColumnName(colName))
+		if len(preConditions) > 0 {
+			condition = fmt.Sprintf("(%s)", condition)
+		}
+	}
+	return fmt.Sprintf("(%s)", strings.Join(append(slices.Clip(preConditions), condition), " AND "))
 }
 
 // IsFirstChunkForBucket return true if it's the first chunk
@@ -335,13 +351,8 @@ func (r *Range) ToString(collation string) (string, []any) {
 		}
 
 		if bound.HasUpper {
-			if len(preConditionForUpper) > 0 {
-				upperCondition = append(upperCondition, fmt.Sprintf("(%s AND %s %s ?)", strings.Join(preConditionForUpper, " AND "), r.buildColumnName(bound.Column, collation), upperSymbol))
-				upperArgs = append(append(upperArgs, preConditionArgsForUpper...), bound.Upper)
-			} else {
-				upperCondition = append(upperCondition, fmt.Sprintf("(%s %s ?)", r.buildColumnName(bound.Column, collation), upperSymbol))
-				upperArgs = append(upperArgs, bound.Upper)
-			}
+			upperCondition = append(upperCondition, r.buildUpperCondition(preConditionForUpper, bound.Column, upperSymbol, collation))
+			upperArgs = append(append(upperArgs, preConditionArgsForUpper...), bound.Upper)
 			preConditionForUpper = append(preConditionForUpper, fmt.Sprintf("%s = ?", r.buildColumnName(bound.Column, collation)))
 			preConditionArgsForUpper = append(preConditionArgsForUpper, bound.Upper)
 		}
@@ -526,6 +537,8 @@ func InitChunk(chunk *Range, t Type, firstBucketID, lastBucketID int, collation,
 func GenFakeTableInfo(cols ...string) *model.TableInfo {
 	tp := types.NewFieldType(mysql.TypeLong)
 	tp.SetCharset(charset.CharsetGBK)
+
+	tp.AddFlag(mysql.NotNullFlag)
 
 	info := &model.TableInfo{}
 	for _, name := range cols {

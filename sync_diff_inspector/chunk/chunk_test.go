@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/parser/ast"
+	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/stretchr/testify/require"
 )
 
@@ -672,4 +673,19 @@ func TestChunkIndex(t *testing.T) {
 	}
 	require.False(t, chunkRange.IsLastChunkForTable())
 	require.False(t, chunkRange.IsFirstChunkForTable())
+}
+
+func TestChunkToStringNullableColumns(t *testing.T) {
+	tableInfo := GenFakeTableInfo("a", "b")
+	for _, col := range tableInfo.Columns {
+		col.DelFlag(mysql.NotNullFlag)
+	}
+	chunkRange := NewChunkRange(tableInfo)
+	chunkRange.Update("a", "1", "2", true, true)
+	chunkRange.Update("b", "3", "4", true, true)
+
+	conditions, args := chunkRange.ToString("latin1")
+	require.Equal(t, "((`a` COLLATE 'latin1' > ?) OR (`a` COLLATE 'latin1' = ? AND `b` COLLATE 'latin1' > ?)) AND "+
+		"((`a` COLLATE 'latin1' < ? OR `a` IS NULL) OR (`a` COLLATE 'latin1' = ? AND (`b` COLLATE 'latin1' <= ? OR `b` IS NULL)))", conditions)
+	require.Equal(t, []any{"1", "1", "3", "2", "2", "4"}, args)
 }
