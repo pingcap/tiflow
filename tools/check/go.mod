@@ -14,7 +14,7 @@ require (
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.11.0
 	github.com/mattn/goveralls v0.0.8
 	github.com/pingcap/errors v0.11.5-0.20211009033009-93128226aaa3
-	github.com/pingcap/failpoint v0.0.0-20210316064728-7acb0f0a3dfd
+	github.com/pingcap/failpoint v0.0.0-20261209131121-b465a999a6bc
 	github.com/swaggo/swag v1.7.8
 	github.com/tinylib/msgp v1.5.0
 	github.com/vektra/mockery/v2 v2.14.1
