@@ -4,11 +4,11 @@ go 1.27.3
 
 require (
 	github.com/linkedin/goavro/v2 v2.11.1
-	github.com/pingcap/log v1.1.1-0.20230317032135-a0d097d16e22
+	github.com/pingcap/log v1.1.1-0.20261209131241-bd396e2ca273
 	github.com/pingcap/tidb v1.1.0-beta.0.20240228123331-27ce02afd2e3
 	github.com/pingcap/tidb/pkg/parser v0.0.0-20240228123331-27ce02afd2e3
 	github.com/segmentio/kafka-go v0.4.41-0.20230526171612-f057b1d369cd
-	go.uber.org/zap v1.27.0
+	go.uber.org/zap v1.27.1
 )
 
 require (
