@@ -61,7 +61,12 @@ filters:
     schema-pattern: "*"
     table-pattern: "*"
     events: ["create index","drop index"]
-    sql-pattern: ["ALTER\\s.*TABLE[\\s\\S]*ADD\\s+KEY\\s+NAME", "ALTER\\s.*TABLE[\\s\\S]*DROP\\s+KEY"]
+    sql-pattern:
+      - 'ALTER\s.*TABLE[\s\S]*ADD\s+KEY\s+NAME'
+      - 'ALTER\s.*TABLE[\s\S]*DROP\s+KEY'
+      # gh-ost restores a different counter on each shard. Only filter its
+      # standalone shadow-table counter reset, not the actual schema changes.
+      - '^alter /\* gh-ost \*/ table `online_ddl`\.`_gho_t[1-3]_gho` AUTO_INCREMENT=[0-9]+$'
     action: Ignore
 
 mydumpers:

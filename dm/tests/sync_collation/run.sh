@@ -16,6 +16,18 @@ tb="t1"
 tb2="t2"
 tb_check="t_check"
 
+# Keep the original assertions while pingcap/tidb#74119 is pending. In the
+# 8.4 trial only, collect mysql2 mismatches so later phases can run too.
+failed_checks=()
+function check_mysql2_collation() {
+	if [[ ${DM_MYSQL84_TRIAL:-} == 1 ]]; then
+		# The retry helper exits on failure, so isolate it in a subshell.
+		(run_sql_tidb_with_retry "$@") || failed_checks+=("$1")
+	else
+		run_sql_tidb_with_retry "$@"
+	fi
+}
+
 function run() {
 	run_dm_master $WORK_DIR/master $MASTER_PORT $cur/conf/dm-master.toml
 	check_rpc_alive $cur/../bin/check_master_online 127.0.0.1:$MASTER_PORT
@@ -48,16 +60,16 @@ function run() {
 
 	# check table
 	run_sql_tidb_with_retry "select count(1) from ${db}.${tb} where name = 'aa';" "count(1): 2"
-	run_sql_tidb_with_retry "select count(1) from ${db2}.${tb} where name = 'aa';" "count(1): 2"
+	check_mysql2_collation "select count(1) from ${db2}.${tb} where name = 'aa';" "count(1): 2"
 
 	# check column
 	run_sql_tidb_with_retry "select count(1) from ${db}.${tb2} where name = 'aa';" "count(1): 2"
-	run_sql_tidb_with_retry "select count(1) from ${db2}.${tb2} where name = 'aa';" "count(1): 2"
+	check_mysql2_collation "select count(1) from ${db2}.${tb2} where name = 'aa';" "count(1): 2"
 
 	# check database by create table
 	run_sql_file $cur/data/tidb.checktable.prepare.sql $TIDB_HOST $TIDB_PORT $TIDB_PASSWORD
 	run_sql_tidb_with_retry "select count(1) from ${db}.${tb_check} where name = 'aa';" "count(1): 2"
-	run_sql_tidb_with_retry "select count(1) from ${db2}.${tb_check} where name = 'aa';" "count(1): 2"
+	check_mysql2_collation "select count(1) from ${db2}.${tb_check} where name = 'aa';" "count(1): 2"
 
 	echo "prepare incremental data"
 	run_sql_file $cur/data/db1.increment.sql $MYSQL_HOST1 $MYSQL_PORT1 $MYSQL_PASSWORD1
@@ -70,20 +82,20 @@ function run() {
 
 	# check table
 	run_sql_tidb_with_retry "select count(1) from ${db_increment}.${tb} where name = 'aa';" "count(1): 2"
-	run_sql_tidb_with_retry "select count(1) from ${db_increment2}.${tb} where name = 'aa';" "count(1): 2"
+	check_mysql2_collation "select count(1) from ${db_increment2}.${tb} where name = 'aa';" "count(1): 2"
 
 	# check column
 	run_sql_tidb_with_retry "select count(1) from ${db_increment}.${tb2} where name = 'aa';" "count(1): 2"
-	run_sql_tidb_with_retry "select count(1) from ${db_increment2}.${tb2} where name = 'aa';" "count(1): 2"
+	check_mysql2_collation "select count(1) from ${db_increment2}.${tb2} where name = 'aa';" "count(1): 2"
 
 	# check database by create table
 	run_sql_file $cur/data/tidb.checktable.increment.prepare.sql $TIDB_HOST $TIDB_PORT $TIDB_PASSWORD
 	run_sql_tidb_with_retry "select count(1) from ${db_increment}.${tb_check} where name = 'aa';" "count(1): 2"
-	run_sql_tidb_with_retry "select count(1) from ${db_increment2}.${tb_check} where name = 'aa';" "count(1): 2"
+	check_mysql2_collation "select count(1) from ${db_increment2}.${tb_check} where name = 'aa';" "count(1): 2"
 
 	# check set server collation
 	run_sql_tidb_with_retry "select count(1) from ${db_server_collation}.${tb} where name = 'aa';" "count(1): 2"
-	run_sql_tidb_with_retry "select count(1) from ${db_server_collation2}.${tb} where name = 'aa';" "count(1): 2"
+	check_mysql2_collation "select count(1) from ${db_server_collation2}.${tb} where name = 'aa';" "count(1): 2"
 
 	dmctl_stop_task $TASK_NAME $MASTER_PORT
 
@@ -125,5 +137,10 @@ cleanup_data $TEST_NAME
 cleanup_process $*
 run $*
 cleanup_process $*
+
+if ((${#failed_checks[@]})); then
+	printf 'MySQL 8.4 collation check failed: %s\n' "${failed_checks[@]}" >&2
+	exit 1
+fi
 
 echo "[$(date)] <<<<<< test case $TEST_NAME success! >>>>>>"
