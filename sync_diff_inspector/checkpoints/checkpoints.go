@@ -154,6 +154,7 @@ type Checkpoint struct {
 // ChecksumSourceState stores one source's checksum progress in global-checksum mode.
 type ChecksumSourceState struct {
 	LastRange *chunk.Range `json:"last-range,omitempty"`
+	IndexID   int64        `json:"index-id,omitempty"`
 	Checksum  uint64       `json:"checksum"`
 	Count     int64        `json:"count"`
 	Done      bool         `json:"done"`
