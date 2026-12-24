@@ -14,27 +14,40 @@
 package mysql
 
 import (
-	"bytes"
 	"testing"
 
-	"github.com/pingcap/tidb/pkg/parser"
-	"github.com/pingcap/tidb/pkg/parser/format"
 	"github.com/stretchr/testify/require"
 )
 
 func TestFormatQuery(t *testing.T) {
-	sql := "CREATE TABLE `test` (`id` INT PRIMARY KEY,`data` VECTOR(5))"
-	expectSQL := "CREATE TABLE `test` (`id` INT PRIMARY KEY,`data` LONGTEXT)"
-	p := parser.New()
-	stmt, err := p.ParseOneStmt(sql, "", "")
-	require.NoError(t, err)
-	stmt.Accept(&visiter{})
+	const clustered = "/*T![clustered_index] CLUSTERED */"
+	const addIndex = "ALTER TABLE t ADD INDEX idx_v (v) /*T![auto_presplit] PRE_SPLIT_REGIONS = AUTO */"
 
-	buf := new(bytes.Buffer)
-	restoreCtx := format.NewRestoreCtx(format.DefaultRestoreFlags, buf)
-	err = stmt.Restore(restoreCtx)
-	require.NoError(t, err)
-	require.Equal(t, buf.String(), expectSQL)
+	for _, tc := range []struct {
+		name     string
+		query    string
+		expected string
+	}{
+		{
+			name:     "vector column",
+			query:    "CREATE TABLE `test` (`id` INT PRIMARY KEY,`data` VECTOR(5))",
+			expected: "CREATE TABLE `test` (`id` INT PRIMARY KEY,`data` LONGTEXT)",
+		},
+		{
+			name:     "vector column and clustered primary key",
+			query:    "CREATE TABLE `t` (`id` INT PRIMARY KEY " + clustered + ",`v` VECTOR(3))",
+			expected: "CREATE TABLE `t` (`id` INT PRIMARY KEY " + clustered + ",`v` LONGTEXT)",
+		},
+		{
+			name:     "add index without vector columns",
+			query:    addIndex,
+			expected: addIndex,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.expected, formatQuery(tc.query))
+		})
+	}
 }
 
 func BenchmarkFormatQuery(b *testing.B) {
