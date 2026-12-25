@@ -18,7 +18,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/pingcap/tiflow/dm/pb"
+	"github.com/pingcap/tiflow/dm/pkg/binlog"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	"github.com/pingcap/tiflow/dm/syncer/binlogstream"
 	"github.com/pingcap/tiflow/dm/syncer/dbconn"
@@ -113,4 +115,34 @@ func TestHandleError(t *testing.T) {
 		}
 	}
 	require.NoError(t, mockDB.ExpectationsWereMet())
+}
+
+func TestHandleErrorSkipWithoutBinlogPos(t *testing.T) {
+	t.Parallel()
+
+	cfg := genDefaultSubTaskConfig4Test()
+	syncer := NewSyncer(cfg, nil, nil)
+	syncer.streamerController = binlogstream.NewStreamerController4Test(nil, nil)
+
+	failedLocation := binlog.Location{Position: mysql.Position{Name: "mysql-bin.000001", Pos: 2345}}
+	syncer.setErrLocation(&failedLocation, &failedLocation, false)
+
+	_, err := syncer.HandleError(context.Background(), &pb.HandleWorkerErrorRequest{
+		Op:   pb.ErrorOp_Skip,
+		Task: "test",
+	})
+	require.NoError(t, err)
+
+	commands := syncer.streamerController.ListEqualAndAfter(failedLocation.Position.String())
+	require.Len(t, commands, 1)
+	require.Equal(t, pb.ErrorOp_Skip, commands[0].Op)
+	require.Equal(t, failedLocation.Position.String(), commands[0].BinlogPos)
+
+	for _, op := range []pb.ErrorOp{pb.ErrorOp_List, pb.ErrorOp_Revert} {
+		_, err = syncer.HandleError(context.Background(), &pb.HandleWorkerErrorRequest{
+			Op:   op,
+			Task: "test",
+		})
+		require.EqualError(t, err, "only support to handle ddl error currently, see https://docs.pingcap.com/tidb-data-migration/stable/error-handling for other errors")
+	}
 }

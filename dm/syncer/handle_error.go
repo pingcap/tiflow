@@ -37,7 +37,10 @@ func (s *Syncer) HandleError(ctx context.Context, req *pb.HandleWorkerErrorReque
 			return "", fmt.Errorf("source '%s' has no error", s.cfg.SourceID)
 		}
 
-		if !isQueryEvent && req.Op != pb.ErrorOp_Inject {
+		// Skip can be used for any failed binlog event. The current error
+		// location is used when binlog_pos is omitted, so the operator still
+		// applies to exactly the event that paused the syncer.
+		if !isQueryEvent && req.Op != pb.ErrorOp_Inject && req.Op != pb.ErrorOp_Skip {
 			return "", fmt.Errorf("only support to handle ddl error currently, see https://docs.pingcap.com/tidb-data-migration/stable/error-handling for other errors")
 		}
 		pos = startLocation.Position.String()
