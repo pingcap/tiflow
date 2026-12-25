@@ -91,7 +91,11 @@ require (
 	github.com/stretchr/testify v1.11.1
 	github.com/syndtr/goleveldb v1.0.1-0.20210305035536-64b5b1c73954
 	github.com/thanhpk/randstr v1.0.6
+<<<<<<< HEAD
 	github.com/tikv/client-go/v2 v2.0.8-0.20260928031501-8edb23f6c7ee
+=======
+	github.com/tikv/client-go/v2 v2.0.8-0.20261029022302-f5ff183a64f6
+>>>>>>> 9ed7680e6d (deps(dm): update client-go to retry initial etcd endpoint sync (#13115))
 	github.com/tikv/pd v1.1.0-beta.0.20240407022249-7179657d129b
 	github.com/tikv/pd/client v0.0.0-20260805103528-afa43111d149
 	github.com/tinylib/msgp v1.5.0
