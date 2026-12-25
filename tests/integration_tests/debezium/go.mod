@@ -9,7 +9,7 @@ require (
 	github.com/google/go-cmp v0.6.0
 	github.com/google/uuid v1.6.0
 	github.com/pingcap/tidb v1.1.0-beta.0.20241223052309-3735ed55a394
-	github.com/pingcap/tidb/pkg/parser v0.0.0-20241223052309-3735ed55a394
+	github.com/pingcap/tidb/pkg/parser v0.0.0-20261225121023-accfa46567a0
 	github.com/segmentio/kafka-go v0.4.45
 	github.com/thessem/zap-prettyconsole v0.3.0
 	go.uber.org/zap v1.27.0
