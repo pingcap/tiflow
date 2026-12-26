@@ -15,10 +15,13 @@ package cli
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/pingcap/tiflow/pkg/cmd/factory"
 	"github.com/pingcap/tiflow/pkg/cmd/util"
+	"github.com/pingcap/tiflow/pkg/errors"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 type configureCredentialsOptions struct{}
@@ -85,21 +88,30 @@ func (o *configureCredentialsOptions) run(cmd *cobra.Command) error {
 			res.User = user
 		}
 
-		cmd.Printf("TiCDC Password  [%s]:", res.Password)
-		password, err := readInput()
+		password, err := readCredentialPassword(cmd, res.Password, term.ReadPassword)
 		if err != nil {
-			cmd.Printf("Received invalid input: %s, abort the command.\n", err.Error())
-			return fmt.Errorf("invalid input")
+			return err
 		}
-		if password != "" {
-			res.Password = password
-		}
+		res.Password = password
 	default:
 		cmd.Printf("Received invalid input: %s, abort the command.\n", option)
 		return fmt.Errorf("invalid input")
 	}
 
 	return res.StoreToDefaultPath()
+}
+
+func readCredentialPassword(cmd *cobra.Command, current string, readPassword func(int) ([]byte, error)) (string, error) {
+	cmd.Print("TiCDC Password (press Enter to keep current):")
+	password, err := readPassword(int(os.Stdin.Fd()))
+	cmd.Println()
+	if err != nil {
+		return "", errors.WrapError(errors.ErrCredentialNotFound, err, "failed to read password")
+	}
+	if len(password) == 0 {
+		return current, nil
+	}
+	return string(password), nil
 }
 
 // newConfigureCredentials creates the `cli configure-credentials` command
