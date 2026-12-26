@@ -29,6 +29,7 @@ import (
 	mock_etcd "github.com/pingcap/tiflow/pkg/etcd/mock"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	"go.etcd.io/etcd/client/pkg/v3/logutil"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.uber.org/zap"
@@ -206,6 +207,33 @@ func (e *mockElection) campaign(ctx context.Context, key string) error {
 func (e *mockElection) resign(ctx context.Context) error {
 	e.resignFlag = true
 	return nil
+}
+
+type compactedElection struct {
+	mockElection
+	attempts int
+}
+
+func (e *compactedElection) campaign(context.Context, string) error {
+	e.attempts++
+	if e.attempts == 1 {
+		return rpctypes.ErrCompacted
+	}
+	return context.Canceled
+}
+
+func TestCampaignRetriesCompactedRevision(t *testing.T) {
+	t.Parallel()
+
+	e := &compactedElection{}
+	cp := &captureImpl{
+		config:   config.GetDefaultServerConfig(),
+		info:     &model.CaptureInfo{ID: "test"},
+		election: e,
+	}
+	err := cp.campaignOwner(context.Background(), vars.NewGlobalVars4Test())
+	require.NoError(t, err)
+	require.Equal(t, 2, e.attempts)
 }
 
 func TestCampaignLiveness(t *testing.T) {
