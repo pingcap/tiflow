@@ -417,14 +417,13 @@ func (w *Writer) flush() error {
 		return nil
 	}
 
-	n, err := w.bw.FlushN()
-	w.metricWriteBytes.Add(float64(n))
-	if err != nil {
+	// Write already accounts for the bytes accepted by the page writer.
+	if err := w.bw.Flush(); err != nil {
 		return errors.WrapError(errors.ErrRedoFileOp, err)
 	}
 
 	start := time.Now()
-	err = w.file.Sync()
+	err := w.file.Sync()
 	w.metricFsyncDuration.Observe(time.Since(start).Seconds())
 
 	return errors.WrapError(errors.ErrRedoFileOp, err)
