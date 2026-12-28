@@ -1268,3 +1268,32 @@ func TestTaskConfigRedacted(t *testing.T) {
 	require.Equal(t, before, cfg.String())
 	require.Equal(t, raw, cfg.MySQLInstances[0].Loader.Dir)
 }
+
+func TestValidateLoaderDir(t *testing.T) {
+	for _, dir := range []string{"/", "/etc", "/root", ".", "..", "../dump", "dump/../../etc", "dump/..", "file:///etc", "local:///etc", "file:///%65tc", "file:///tmp/dump/.."} {
+		require.Error(t, validateLoaderDir(dir), dir)
+	}
+	for _, dir := range []string{"", "./dumped_data", "dumped_data", "/tmp/dump", "/data/dump/task", "s3://bucket/path", "file:///tmp/dump", "local:///tmp/dump"} {
+		require.NoError(t, validateLoaderDir(dir), dir)
+	}
+
+	cfg := &LoaderConfig{Dir: "/"}
+	require.Error(t, cfg.adjust())
+	cfg = &LoaderConfig{Dir: "s3://bucket/path"}
+	require.NoError(t, cfg.adjust())
+
+	t.Chdir(t.TempDir())
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	for _, dir := range []string{cwd, cwd + "/.", "FILE://" + cwd, "LoCaL://" + cwd} {
+		require.Error(t, validateLoaderDir(dir), dir)
+	}
+	require.NoError(t, validateLoaderDir(cwd+"/dump"))
+	for _, dir := range []string{"FILE:///etc", "LOCAL:///etc", "FiLe:///"} {
+		require.Error(t, validateLoaderDir(dir), dir)
+	}
+	require.NoError(t, validateLoaderDir("FILE://"+cwd+"/dump"))
+	t.Chdir("/")
+	require.Error(t, validateLoaderDir("etc"))
+	require.NoError(t, validateLoaderDir("tmp/dump"))
+}
