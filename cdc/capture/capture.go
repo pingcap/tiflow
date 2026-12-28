@@ -44,8 +44,8 @@ import (
 	"github.com/pingcap/tiflow/pkg/version"
 	"github.com/pingcap/tiflow/pkg/workerpool"
 	pd "github.com/tikv/pd/client"
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	"go.etcd.io/etcd/client/v3/concurrency"
-	"go.etcd.io/etcd/server/v3/mvcc"
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
@@ -496,7 +496,7 @@ func (c *captureImpl) campaignOwner(ctx context.Context, globalVars *vars.Global
 			rootErr := errors.Cause(err)
 			if rootErr == context.Canceled {
 				return nil
-			} else if rootErr == mvcc.ErrCompacted || isErrCompacted(rootErr) {
+			} else if rootErr == rpctypes.ErrCompacted || isErrCompacted(rootErr) {
 				log.Warn("campaign owner failed due to etcd revision "+
 					"has been compacted, retry later", zap.Error(err))
 				continue

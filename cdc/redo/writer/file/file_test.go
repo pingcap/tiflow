@@ -30,10 +30,38 @@ import (
 	"github.com/pingcap/tiflow/pkg/fsutil"
 	"github.com/pingcap/tiflow/pkg/redo"
 	"github.com/pingcap/tiflow/pkg/uuid"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/atomic"
 	"go.uber.org/mock/gomock"
 )
+
+func TestFlushCountsRedoBytesOnce(t *testing.T) {
+	t.Parallel()
+
+	w, err := NewFileWriter(context.Background(), &writer.LogWriterConfig{
+		Dir:               t.TempDir(),
+		ChangeFeedID:      model.DefaultChangeFeedID("flush-bytes"),
+		CaptureID:         "cp",
+		LogType:           redo.RedoRowLogFileType,
+		MaxLogSizeInBytes: redo.Megabyte,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, w.Close()) })
+
+	_, err = w.Write([]byte("test"))
+	require.NoError(t, err)
+	// An 8-byte header, 4 bytes of data and 4 bytes of padding.
+	const frameBytes = 16
+	require.Equal(t, float64(frameBytes), testutil.ToFloat64(w.metricWriteBytes))
+	for range 2 {
+		require.NoError(t, w.Flush())
+		info, err := w.file.Stat()
+		require.NoError(t, err)
+		require.Equal(t, int64(frameBytes), info.Size())
+		require.Equal(t, float64(frameBytes), testutil.ToFloat64(w.metricWriteBytes))
+	}
+}
 
 func TestWriterWrite(t *testing.T) {
 	t.Parallel()
