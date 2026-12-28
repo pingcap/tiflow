@@ -72,7 +72,7 @@ require (
 	github.com/jcmturner/gokrb5/v8 v8.4.4
 	github.com/jmoiron/sqlx v1.3.3
 	github.com/json-iterator/go v1.1.12
-	github.com/kami-zh/go-capturer v0.0.0-20171211120116-e492ea43421d
+	github.com/kami-zh/go-capturer v0.0.0-20211219060012-52ea6c8fed04
 	github.com/klauspost/compress v1.20.2
 	github.com/labstack/gommon v0.4.0
 	github.com/linkedin/goavro/v2 v2.14.0
