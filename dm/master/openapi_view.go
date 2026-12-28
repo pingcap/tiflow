@@ -843,7 +843,7 @@ func (s *Server) DMAPIConvertTask(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
-	c.IndentedJSON(http.StatusOK, openapi.ConverterTaskResponse{Task: *task, TaskConfigFile: taskCfg.String()})
+	c.IndentedJSON(http.StatusOK, openapi.ConverterTaskResponse{Task: redactTaskDataDir(*task), TaskConfigFile: taskCfg.String()})
 }
 
 // DMAPIImportTaskTemplate create task_config_template url is: (POST /api/v1/tasks/templates/import).

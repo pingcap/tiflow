@@ -24,6 +24,7 @@ import (
 
 	"github.com/golang/mock/gomock"
 	"github.com/pingcap/failpoint"
+	"github.com/pingcap/tidb/pkg/objstore"
 	"github.com/pingcap/tiflow/dm/checker"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/openapi"
@@ -102,6 +103,38 @@ func TestTaskCredentialCopies(t *testing.T) {
 	require.Nil(t, redactTaskForResponse(restored).TargetConfig.Security)
 	require.Nil(t, redactTaskForResponse(restored).SourceConfig.FullMigrateConf)
 	require.Equal(t, task, restoreTaskCredentials(task, openapi.Task{}))
+}
+
+func TestTaskDataDirResponseCopies(t *testing.T) {
+	for _, dataDir := range []string{
+		"s3://bucket/dump?access-key=test-ak&secret-access-key=test-sk",
+		"https://user:password@example.com/dump",
+		"./dumped_data",
+	} {
+		t.Run(dataDir, func(t *testing.T) {
+			task, err := fixtures.GenNoShardOpenAPITaskForTest()
+			require.NoError(t, err)
+			task.SourceConfig.FullMigrateConf.DataDir = &dataDir
+			original, err := task.ToJSON()
+			require.NoError(t, err)
+			redacted := redactTaskForResponse(task)
+			require.Equal(t, objstore.RedactURL(dataDir), *redacted.SourceConfig.FullMigrateConf.DataDir)
+			require.Equal(t, task, restoreTaskCredentials(redacted, task))
+			require.Equal(t, objstore.RedactURL(dataDir), *redacted.SourceConfig.FullMigrateConf.DataDir)
+			after, err := task.ToJSON()
+			require.NoError(t, err)
+			require.Equal(t, original, after)
+
+			for _, replacement := range []string{"s3://other/dump?access-key=xxxxxx&secret-access-key=xxxxxx", "s3://bucket/dump?access-key=new-ak&secret-access-key=new-sk", ""} {
+				redacted.SourceConfig.FullMigrateConf.DataDir = &replacement
+				restored := restoreTaskCredentials(redacted, task)
+				require.Equal(t, replacement, *restored.SourceConfig.FullMigrateConf.DataDir)
+			}
+			redacted.SourceConfig.FullMigrateConf.DataDir = nil
+			require.Nil(t, redactTaskForResponse(redacted).SourceConfig.FullMigrateConf.DataDir)
+			require.Nil(t, restoreTaskCredentials(redacted, task).SourceConfig.FullMigrateConf.DataDir)
+		})
+	}
 }
 
 func TestValidateTaskCredentialReuse(t *testing.T) {

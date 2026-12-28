@@ -15,6 +15,7 @@
 package master
 
 import (
+	"github.com/pingcap/tidb/pkg/objstore"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/openapi"
 	"github.com/pingcap/tiflow/dm/pkg/terror"
@@ -29,6 +30,17 @@ func redactTaskForResponse(task openapi.Task) openapi.Task {
 		full := *task.SourceConfig.FullMigrateConf
 		full.Security = redactTaskSecurity(full.Security)
 		task.SourceConfig.FullMigrateConf = &full
+	}
+	return redactTaskDataDir(task)
+}
+
+// redactTaskDataDir copies the nested loader settings before changing the URL.
+func redactTaskDataDir(task openapi.Task) openapi.Task {
+	if full := task.SourceConfig.FullMigrateConf; full != nil && full.DataDir != nil {
+		result := *full
+		dataDir := objstore.RedactURL(*full.DataDir)
+		result.DataDir = &dataDir
+		task.SourceConfig.FullMigrateConf = &result
 	}
 	return task
 }
@@ -104,7 +116,14 @@ func restoreTaskCredentials(task, stored openapi.Task) openapi.Task {
 	task.TargetConfig.Security = restoreTaskSecurity(task.TargetConfig.Security, stored.TargetConfig.Security)
 	if task.SourceConfig.FullMigrateConf != nil && stored.SourceConfig.FullMigrateConf != nil {
 		full := *task.SourceConfig.FullMigrateConf
-		full.Security = restoreTaskSecurity(full.Security, stored.SourceConfig.FullMigrateConf.Security)
+		storedFull := stored.SourceConfig.FullMigrateConf
+		// Restore only an exact redacted copy of the stored URL. Never reuse
+		// credentials when the caller changes the storage endpoint or path.
+		if full.DataDir != nil && storedFull.DataDir != nil && *full.DataDir == objstore.RedactURL(*storedFull.DataDir) {
+			dataDir := *storedFull.DataDir
+			full.DataDir = &dataDir
+		}
+		full.Security = restoreTaskSecurity(full.Security, storedFull.Security)
 		task.SourceConfig.FullMigrateConf = &full
 	}
 	return task

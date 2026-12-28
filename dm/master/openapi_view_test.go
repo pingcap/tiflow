@@ -32,6 +32,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang/mock/gomock"
 	"github.com/pingcap/failpoint"
+	"github.com/pingcap/tidb/pkg/objstore"
 	"github.com/pingcap/tiflow/dm/checker"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/openapi"
@@ -1053,12 +1054,12 @@ func (s *OpenAPIViewSuite) TestTaskRoundTripKeepsStorageCredentials() {
 	var taskList openapi.GetTaskListResponse
 	s.NoError(result.UnmarshalBodyToObject(&taskList))
 	s.Require().Len(taskList.Data, 1)
-	s.Equal(dataDir, *taskList.Data[0].SourceConfig.FullMigrateConf.DataDir)
+	s.Equal(objstore.RedactURL(dataDir), *taskList.Data[0].SourceConfig.FullMigrateConf.DataDir)
 	result = testutil.NewRequest().Get(task1URL).GoWithHTTPHandler(s.T(), s1.openapiHandles)
 	s.Equal(http.StatusOK, result.Code())
 	var readTask openapi.Task
 	s.NoError(result.UnmarshalBodyToObject(&readTask))
-	s.Equal(dataDir, *readTask.SourceConfig.FullMigrateConf.DataDir)
+	s.Equal(objstore.RedactURL(dataDir), *readTask.SourceConfig.FullMigrateConf.DataDir)
 	// credentials are not returned by read APIs
 	s.Equal(config.ObfuscatedPasswordForFeedback, readTask.TargetConfig.Password)
 	s.Require().NotNil(readTask.TargetConfig.Security)
@@ -1112,6 +1113,7 @@ func (s *OpenAPIViewSuite) TestTaskRoundTripKeepsStorageCredentials() {
 	// the task is gone, so credentials cannot be restored from it and the
 	// caller has to supply them again, like dmctl config task does.
 	readTask.TargetConfig.Password = dbCfg.Password
+	readTask.SourceConfig.FullMigrateConf.DataDir = &dataDir
 	readTask.TargetConfig.Security.SslCaContent = task.TargetConfig.Security.SslCaContent
 	readTask.TargetConfig.Security.SslCertContent = task.TargetConfig.Security.SslCertContent
 	readTask.TargetConfig.Security.SslKeyContent = task.TargetConfig.Security.SslKeyContent
@@ -1129,7 +1131,7 @@ func (s *OpenAPIViewSuite) TestTaskRoundTripKeepsStorageCredentials() {
 	s.Equal(http.StatusOK, result.Code())
 	var readTemplate openapi.Task
 	s.NoError(result.UnmarshalBodyToObject(&readTemplate))
-	s.Equal(dataDir, *readTemplate.SourceConfig.FullMigrateConf.DataDir)
+	s.Equal(objstore.RedactURL(dataDir), *readTemplate.SourceConfig.FullMigrateConf.DataDir)
 	s.Equal(config.ObfuscatedPasswordForFeedback, readTemplate.TargetConfig.Password)
 	readTemplate.SourceConfig.IncrMigrateConf.ReplBatch = &batch
 	result = testutil.NewRequest().Put(templateURL+"/"+task.Name).WithJsonBody(readTemplate).GoWithHTTPHandler(s.T(), s1.openapiHandles)
