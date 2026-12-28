@@ -247,6 +247,8 @@ github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UF
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/chaos-mesh/go-sqlsmith v0.0.0-20250416091313-334484c821ae h1:57ggpj7VNqeMaQ86Nm4cSvHN/YiAv9zArIJdmLy5GxY=
 github.com/chaos-mesh/go-sqlsmith v0.0.0-20250416091313-334484c821ae/go.mod h1:b2Nnjv90ALyqWdFMi9IVy0z7uM8/Vby3ataLEw8iLX8=
+github.com/chaos-mesh/go-sqlsmith v0.0.0-20261104140323-c8be989ccdee h1:JOu/8hUGgXynGSewBciz06ZGkRLdpE7namFukxKtd3s=
+github.com/chaos-mesh/go-sqlsmith v0.0.0-20261104140323-c8be989ccdee/go.mod h1:b2Nnjv90ALyqWdFMi9IVy0z7uM8/Vby3ataLEw8iLX8=
 github.com/cheggaaa/pb/v3 v3.0.8 h1:bC8oemdChbke2FHIIGy9mn4DPJ2caZYQnfbRqwmdCoA=
 github.com/cheggaaa/pb/v3 v3.0.8/go.mod h1:UICbiLec/XO6Hw6k+BHEtHeQFzzBH4i2/qk/ow1EJTA=
 github.com/chenzhuoyu/base64x v0.0.0-20211019084208-fb5309c8db06/go.mod h1:DH46F32mSOjUmXrMHnKwZdA8wcEefY7UVqBKYGjpdQY=

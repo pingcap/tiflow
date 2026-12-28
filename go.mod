@@ -32,7 +32,7 @@ require (
 	github.com/benbjohnson/clock v1.3.5
 	github.com/bradleyjkemp/grpc-tools v0.2.5
 	github.com/cenkalti/backoff/v4 v4.2.1
-	github.com/chaos-mesh/go-sqlsmith v0.0.0-20250416091313-334484c821ae
+	github.com/chaos-mesh/go-sqlsmith v0.0.0-20261104140323-c8be989ccdee
 	github.com/chzyer/readline v1.5.1
 	github.com/cockroachdb/pebble v1.1.4-0.20250120151818-5dd133a1e6fb
 	github.com/confluentinc/confluent-kafka-go/v2 v2.3.0
