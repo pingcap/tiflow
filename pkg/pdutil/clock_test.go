@@ -73,3 +73,17 @@ func TestEventTimeAndProcessingTime(t *testing.T) {
 	require.Nil(t, err)
 	require.Less(t, now.Sub(t1), sleep/2)
 }
+
+func TestClockStopWithoutRun(t *testing.T) {
+	t.Parallel()
+
+	c, err := NewClock(t.Context(), &MockPDClient{})
+	require.NoError(t, err)
+
+	require.NotPanics(t, func() {
+		c.Stop()
+		c.Stop()
+	})
+	// Calling Run after Stop must exit immediately without leaking a goroutine.
+	c.Run(t.Context())
+}

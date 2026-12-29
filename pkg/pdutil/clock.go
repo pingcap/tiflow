@@ -49,14 +49,15 @@ type clock struct {
 	}
 	updateInterval time.Duration
 	cancel         context.CancelFunc
-	stopCh         chan struct{}
+	// stopCh is closed when Run exits, or by Stop if Run was never started.
+	stopCh chan struct{}
 }
 
 // NewClock return a new clock
 func NewClock(ctx context.Context, pdClient pd.Client) (*clock, error) {
 	ret := &clock{
 		pdClient:       pdClient,
-		stopCh:         make(chan struct{}, 1),
+		stopCh:         make(chan struct{}),
 		updateInterval: pdTimeUpdateInterval,
 	}
 	physical, _, err := pdClient.GetTS(ctx)
@@ -70,12 +71,25 @@ func NewClock(ctx context.Context, pdClient pd.Client) (*clock, error) {
 
 // Run gets time from pd periodically.
 func (c *clock) Run(ctx context.Context) {
-	ctx, cancel := context.WithCancel(ctx)
 	c.mu.Lock()
-	c.cancel = cancel
+	select {
+	case <-c.stopCh:
+		c.mu.Unlock()
+		return
+	default:
+	}
+	if c.cancel != nil {
+		c.mu.Unlock()
+		return
+	}
+	ctx, c.cancel = context.WithCancel(ctx)
 	c.mu.Unlock()
+
 	ticker := time.NewTicker(c.updateInterval)
-	defer func() { c.stopCh <- struct{}{} }()
+	defer func() {
+		ticker.Stop()
+		close(c.stopCh)
+	}()
 	for {
 		select {
 		// c.Stop() was called or parent ctx was canceled
@@ -116,8 +130,19 @@ func (c *clock) CurrentTime() time.Time {
 // Stop clock.
 func (c *clock) Stop() {
 	c.mu.Lock()
-	c.cancel()
+	cancel := c.cancel
+	if cancel == nil {
+		select {
+		case <-c.stopCh:
+		default:
+			close(c.stopCh)
+		}
+	}
 	c.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
 	<-c.stopCh
 }
 

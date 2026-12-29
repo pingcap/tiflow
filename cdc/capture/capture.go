@@ -57,6 +57,38 @@ const (
 	changefeedAsyncInitWorkerCount = 8
 )
 
+func isFatalInitError(err error) bool {
+	if err == nil {
+		return false
+	}
+	for _, e := range []*errors.Error{
+		cerror.ErrVersionIncompatible,
+		cerror.ErrNewSemVersion,
+		cerror.ErrToTLSConfigFailed,
+	} {
+		if e.Equal(err) || strings.Contains(err.Error(), string(e.RFCCode())) {
+			return true
+		}
+	}
+	return false
+}
+
+func closeSession(ctx context.Context, sess *concurrency.Session) {
+	if sess == nil {
+		return
+	}
+	sess.Orphan()
+	if cli := sess.Client(); cli != nil {
+		revokeCtx, cancel := context.WithTimeout(ctx, cleanMetaDuration)
+		defer cancel()
+		if _, err := cli.Revoke(revokeCtx, sess.Lease()); err != nil {
+			log.Warn("revoke capture session lease failed",
+				zap.Int64("leaseID", int64(sess.Lease())),
+				zap.Error(err))
+		}
+	}
+}
+
 // Capture represents a Capture server, it monitors the changefeed
 // information in etcd and schedules Task on it.
 type Capture interface {
@@ -236,6 +268,7 @@ func (c *captureImpl) reset(ctx context.Context) (*vars.GlobalVars, error) {
 	}
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
+		closeSession(ctx, sess)
 		return nil, errors.Trace(err)
 	}
 	c.info = &model.CaptureInfo{
@@ -250,16 +283,20 @@ func (c *captureImpl) reset(ctx context.Context) (*vars.GlobalVars, error) {
 
 	if c.upstreamManager != nil {
 		c.upstreamManager.Close()
+		c.upstreamManager = nil
 	}
-	c.upstreamManager = upstream.NewManager(ctx, upstream.CaptureTopologyCfg{
+	upstreamManager := upstream.NewManager(ctx, upstream.CaptureTopologyCfg{
 		CaptureInfo: c.info,
 		GCServiceID: c.EtcdClient.GetGCServiceID(),
 		SessionTTL:  int64(c.config.CaptureSessionTTL),
 	})
-	_, err = c.upstreamManager.AddDefaultUpstream(c.pdEndpoints, c.config.Security, c.pdClient, c.EtcdClient.GetEtcdClient())
+	_, err = upstreamManager.AddDefaultUpstream(c.pdEndpoints, c.config.Security, c.pdClient, c.EtcdClient.GetEtcdClient())
 	if err != nil {
+		upstreamManager.Close()
+		closeSession(ctx, sess)
 		return nil, errors.Trace(err)
 	}
+	c.upstreamManager = upstreamManager
 	if c.session != nil {
 		// It can't be handled even after it fails, so we ignore it.
 		_ = c.session.Close()
@@ -333,12 +370,14 @@ func (c *captureImpl) Run(ctx context.Context) error {
 		c.cancel = cancel
 		err := rl.Wait(ctx)
 		if err != nil {
+			cancel()
 			if errors.Cause(err) == context.Canceled {
 				return nil
 			}
 			return errors.Trace(err)
 		}
 		err = c.run(ctx)
+		cancel()
 		// if capture suicided, reset the capture and run again.
 		// if the canceled error throw, there are two possible scenarios:
 		//   1. the internal context canceled, it means some error happened in
@@ -366,12 +405,23 @@ func (c *captureImpl) run(stdCtx context.Context) error {
 	globalVars, err := c.reset(stdCtx)
 	if err != nil {
 		log.Error("reset capture failed", zap.Error(err))
-		return errors.Trace(err)
+		if isFatalInitError(err) {
+			return errors.Trace(err)
+		}
+		return cerror.ErrCaptureSuicide.GenWithStackByArgs()
 	}
 
 	err = c.register(stdCtx)
 	if err != nil {
-		return errors.Trace(err)
+		log.Error("register capture failed", zap.Error(err))
+		c.captureMu.Lock()
+		sess := c.session
+		c.session = nil
+		c.captureMu.Unlock()
+		// Release the session lease before c.Close() cancels the attempt context.
+		closeSession(stdCtx, sess)
+		c.Close()
+		return cerror.ErrCaptureSuicide.GenWithStackByArgs()
 	}
 	defer func() {
 		timeoutCtx, cancel := context.WithTimeout(context.Background(), cleanMetaDuration)
