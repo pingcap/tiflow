@@ -98,14 +98,21 @@ func NewLimitIteratorWithCheckpoint(
 			columnOffset[indexColumn.Name.O] = i
 		}
 
+		if startRange != nil && len(startRange.ChunkRange.Bounds) != len(indexColumns) &&
+			!startRange.ChunkRange.IsLastChunkForTable() {
+			// The bounds can't be mapped to the selected index, so there is no
+			// position to resume from. Check the whole table again.
+			log.Warn("checkpoint node columns are not equal to selected index columns, "+
+				"skip checkpoint and restart the table from the beginning.",
+				zap.String("db", table.Schema), zap.String("table", table.Table),
+				zap.String("index", index.Name.O))
+			startRange = nil
+			undone = true
+		}
+
 		if startRange != nil {
 			tagChunk = chunk.NewChunkRange(table.Info)
 			bounds := startRange.ChunkRange.Bounds
-			if len(bounds) != len(indexColumns) {
-				log.Warn("checkpoint node columns are not equal to selected index columns, skip checkpoint.")
-				break
-			}
-
 			for _, bound := range bounds {
 				undone = undone || bound.HasUpper
 				tagChunk.Update(bound.Column, bound.Upper, "", bound.HasUpper, false)
