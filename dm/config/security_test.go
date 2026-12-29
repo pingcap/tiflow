@@ -113,6 +113,30 @@ func (c *testTLSConfig) TestLoadAndClearContent() {
 	c.Require().Greater(len(s.SSLCABytes), 0)
 }
 
+func TestClearInlineTLSContent(t *testing.T) {
+	original := &security.Security{
+		SSLCA: "ca.pem", SSLCert: "cert.pem", SSLKey: "key.pem",
+		SSLCABytes: []byte("ca"), SSLCertBytes: []byte("cert"), SSLKeyBytes: []byte("key"),
+		SSLCABase64: "Y2E=", SSLCertBase64: "Y2VydA==", SSLKeyBase64: "a2V5",
+	}
+	require.NoError(t, original.CertAllowedCN.Set("client"))
+	redacted := original.Clone()
+	redacted.ClearSSLBytesData()
+	require.Empty(t, redacted.SSLCABytes)
+	require.Empty(t, redacted.SSLCertBytes)
+	require.Empty(t, redacted.SSLKeyBytes)
+	require.Empty(t, redacted.SSLCABase64)
+	require.Empty(t, redacted.SSLCertBase64)
+	require.Empty(t, redacted.SSLKeyBase64)
+	require.Equal(t, original.SSLCA, redacted.SSLCA)
+	require.Equal(t, original.SSLCert, redacted.SSLCert)
+	require.Equal(t, original.SSLKey, redacted.SSLKey)
+	require.Equal(t, original.CertAllowedCN, redacted.CertAllowedCN)
+	require.Equal(t, "a2V5", original.SSLKeyBase64)
+	require.Equal(t, []byte("key"), original.SSLKeyBytes)
+	redacted.ClearSSLBytesData() // also safe for already-empty content
+}
+
 func (c *testTLSConfig) TestTLSTaskConfig() {
 	taskRowStr := fmt.Sprintf(`---
 name: test

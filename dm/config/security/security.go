@@ -80,11 +80,16 @@ func (s *Security) LoadTLSContent() error {
 	return firstErr
 }
 
-// ClearSSLBytesData clear all tls config bytes data.
+// ClearSSLBytesData clears inline TLS content in both byte and base64 forms.
+// Certificate paths and allowed common names are preserved.
+// Callers redacting responses must use a copy, not the live configuration.
 func (s *Security) ClearSSLBytesData() {
 	s.SSLCABytes = s.SSLCABytes[:0]
 	s.SSLKeyBytes = s.SSLKeyBytes[:0]
 	s.SSLCertBytes = s.SSLCertBytes[:0]
+	s.SSLCABase64 = ""
+	s.SSLKeyBase64 = ""
+	s.SSLCertBase64 = ""
 }
 
 // Clone returns a deep copy of Security.

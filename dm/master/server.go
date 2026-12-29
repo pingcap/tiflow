@@ -2524,8 +2524,7 @@ func (s *Server) GetCfg(ctx context.Context, req *pb.GetCfgRequest) (*pb.GetCfgR
 		sort.Slice(subCfgList, func(i, j int) bool {
 			return subCfgList[i].SourceID < subCfgList[j].SourceID
 		})
-		// For the get-config command, we want to filter out fields that are not easily readable by humans,
-		// such as SSLXXBytes field in `Security` struct
+		// Strip inline TLS content from the response while keeping file paths.
 		taskCfg := config.SubTaskConfigsToTaskConfig(subCfgList...)
 		// ClearSSLBytesData mutates the receiver, and TargetDB aliases the
 		// subtask config's Security, so redact a deep copy only.

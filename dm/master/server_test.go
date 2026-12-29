@@ -297,12 +297,12 @@ func newMockRPCClient(client pb.WorkerClient) workerrpc.Client {
 
 func defaultWorkerSource() ([]string, []string) {
 	return []string{
-		"mysql-replica-01",
-		"mysql-replica-02",
-	}, []string{
-		"127.0.0.1:8262",
-		"127.0.0.1:8263",
-	}
+			"mysql-replica-01",
+			"mysql-replica-02",
+		}, []string{
+			"127.0.0.1:8262",
+			"127.0.0.1:8263",
+		}
 }
 
 func makeNilWorkerClients(workers []string) map[string]workerrpc.Client {
@@ -2073,6 +2073,92 @@ func (t *testMasterSuite) TestOfflineMember() {
 	t.clearSchedulerEnv(cancel, &wg)
 }
 
+func (t *testMasterSuite) TestGetCfgRedactsTaskTLS() {
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer t.clearSchedulerEnv(cancel, &wg)
+	server := testDefaultMasterServer(t.T())
+	sources, workers := defaultWorkerSource()
+	clients := map[string]workerrpc.Client{workers[0]: newMockRPCClient(nil)}
+	server.scheduler, _ = t.testMockScheduler(ctx, &wg, sources[:1], workers[:1], "", clients)
+	defer server.scheduler.Close()
+	server.etcdClient = t.etcdTestCli
+
+	sec := &security.Security{
+		SSLCA: "ca.pem", SSLCert: "cert.pem", SSLKey: "key.pem",
+		SSLCABytes: []byte("ca"), SSLCertBytes: []byte("cert"), SSLKeyBytes: []byte("key"),
+		SSLCABase64: "Y2E=", SSLCertBase64: "Y2VydA==", SSLKeyBase64: "a2V5",
+	}
+	require.NoError(t.T(), sec.CertAllowedCN.Set("client"))
+	original := sec.Clone()
+	sub := config.NewSubTaskConfig()
+	sub.Name, sub.SourceID, sub.Mode = "tls-task", sources[0], config.ModeAll
+	sub.To = dbconfig.DBConfig{Host: "127.0.0.1", Port: 4000, User: "root", Password: "secret", Security: sec}
+	sub.LoaderConfig.Security = sec
+	require.NoError(t.T(), server.scheduler.AddSubTasks(false, pb.Stage_Paused, *sub))
+	persistedBefore, _, err := ha.GetSubTaskCfg(t.etcdTestCli, sub.SourceID, sub.Name, 0)
+	require.NoError(t.T(), err)
+
+	resp, err := server.GetCfg(ctx, &pb.GetCfgRequest{Name: sub.Name, Type: pb.CfgType_TaskType})
+	require.NoError(t.T(), err)
+	require.True(t.T(), resp.Result, resp.Msg)
+	responseCfg := config.NewTaskConfig()
+	require.NoError(t.T(), responseCfg.RawDecode(resp.Cfg))
+	expected := original.Clone()
+	expected.ClearSSLBytesData()
+	require.Equal(t.T(), expected, responseCfg.TargetDB.Security)
+	require.Empty(t.T(), responseCfg.TargetDB.Security.SSLCABase64)
+	require.Empty(t.T(), responseCfg.TargetDB.Security.SSLCertBase64)
+	require.Empty(t.T(), responseCfg.TargetDB.Security.SSLKeyBase64)
+	require.Equal(t.T(), config.ObfuscatedPasswordForFeedback, responseCfg.TargetDB.Password)
+	require.NotEmpty(t.T(), responseCfg.Loaders)
+	for _, loader := range responseCfg.Loaders {
+		// Loader TLS is already excluded from task YAML by its yaml:"-" tag.
+		require.Nil(t.T(), loader.Security)
+	}
+	live := server.scheduler.GetSubTaskCfgsByTask(sub.Name)[sub.SourceID]
+	require.Equal(t.T(), original, live.To.Security)
+	require.Equal(t.T(), original, live.LoaderConfig.Security)
+	persistedAfter, _, err := ha.GetSubTaskCfg(t.etcdTestCli, sub.SourceID, sub.Name, 0)
+	require.NoError(t.T(), err)
+	require.Equal(t.T(), persistedBefore, persistedAfter)
+
+	// Task templates use the same formatter. Their inline TLS content must
+	// also disappear from the response without changing the stored template.
+	task, err := fixtures.GenNoShardOpenAPITaskForTest()
+	require.NoError(t.T(), err)
+	task.SourceConfig.SourceConf = task.SourceConfig.SourceConf[:1]
+	task.SourceConfig.SourceConf[0].SourceName = sources[0]
+	require.NoError(t.T(), ha.PutOpenAPITaskTemplate(t.etcdTestCli, task, true))
+	templateBefore, err := ha.GetOpenAPITaskTemplate(t.etcdTestCli, task.Name)
+	require.NoError(t.T(), err)
+	fp := "github.com/pingcap/tiflow/dm/master/MockSkipAdjustTargetDB"
+	require.NoError(t.T(), failpoint.Enable(fp, `return(true)`))
+	defer func() { require.NoError(t.T(), failpoint.Disable(fp)) }()
+	resp, err = server.GetCfg(ctx, &pb.GetCfgRequest{Name: task.Name, Type: pb.CfgType_TaskTemplateType})
+	require.NoError(t.T(), err)
+	require.True(t.T(), resp.Result, resp.Msg)
+	responseCfg = config.NewTaskConfig()
+	require.NoError(t.T(), responseCfg.RawDecode(resp.Cfg))
+	checkEmpty := func(s *security.Security) {
+		require.NotNil(t.T(), s)
+		require.Empty(t.T(), s.SSLCABytes)
+		require.Empty(t.T(), s.SSLCertBytes)
+		require.Empty(t.T(), s.SSLKeyBytes)
+		require.Empty(t.T(), s.SSLCABase64)
+		require.Empty(t.T(), s.SSLCertBase64)
+		require.Empty(t.T(), s.SSLKeyBase64)
+	}
+	checkEmpty(responseCfg.TargetDB.Security)
+	require.NotEmpty(t.T(), responseCfg.Loaders)
+	for _, loader := range responseCfg.Loaders {
+		require.Nil(t.T(), loader.Security)
+	}
+	templateAfter, err := ha.GetOpenAPITaskTemplate(t.etcdTestCli, task.Name)
+	require.NoError(t.T(), err)
+	require.Equal(t.T(), templateBefore, templateAfter)
+}
+
 func (t *testMasterSuite) TestGetCfg() {
 	ctrl := gomock.NewController(t.T())
 	defer ctrl.Finish()
@@ -2963,21 +3049,37 @@ func TestGetCfgDoesNotWipeSourceTLS(t *testing.T) {
 		User:     "root",
 		Password: "secret",
 		Security: &security.Security{
+			SSLCA: "ca.pem", SSLCert: "cert.pem", SSLKey: "key.pem",
 			SSLCABytes:   []byte("ca"),
 			SSLCertBytes: []byte("cert"),
 			SSLKeyBytes:  []byte("key"),
+			SSLCABase64:  "Y2E=", SSLCertBase64: "Y2VydA==", SSLKeyBase64: "a2V5",
 		},
 	}
+	require.NoError(t, cfg.From.Security.CertAllowedCN.Set("client"))
+	original := cfg.From.Security.Clone()
 	require.NoError(t, server.scheduler.AddSourceCfg(cfg))
+	persistedBefore, _, err := ha.GetSourceCfg(server.etcdClient, cfg.SourceID, 0)
+	require.NoError(t, err)
 
 	resp, err := server.GetCfg(ctx, &pb.GetCfgRequest{Name: cfg.SourceID, Type: pb.CfgType_SourceType})
 	require.NoError(t, err)
 	require.True(t, resp.Result, resp.Msg)
 
 	// GetCfg must only redact the response copy, not the live source config.
+	responseCfg, err := config.SourceCfgFromYaml(resp.Cfg)
+	require.NoError(t, err)
+	expected := original.Clone()
+	expected.ClearSSLBytesData()
+	require.Equal(t, expected, responseCfg.From.Security)
+	require.Empty(t, responseCfg.From.Security.SSLCABase64)
+	require.Empty(t, responseCfg.From.Security.SSLCertBase64)
+	require.Empty(t, responseCfg.From.Security.SSLKeyBase64)
+	require.Equal(t, config.ObfuscatedPasswordForFeedback, responseCfg.From.Password)
 	live := server.scheduler.GetSourceCfgByID(cfg.SourceID)
-	require.NotNil(t, live.From.Security)
-	require.Equal(t, []byte("ca"), live.From.Security.SSLCABytes)
-	require.Equal(t, []byte("cert"), live.From.Security.SSLCertBytes)
-	require.Equal(t, []byte("key"), live.From.Security.SSLKeyBytes)
+	require.Equal(t, original, live.From.Security)
+	require.Equal(t, "secret", live.From.Password)
+	persistedAfter, _, err := ha.GetSourceCfg(server.etcdClient, cfg.SourceID, 0)
+	require.NoError(t, err)
+	require.Equal(t, persistedBefore, persistedAfter)
 }
