@@ -462,24 +462,21 @@ func TestSyncerProcessCliSafeModeWithExitPoint(t *testing.T) {
 		checkPointMock.ExpectCommit()
 
 		ctx, cancel := context.WithCancel(context.Background())
-		resultCh := make(chan pb.ProcessResult, 4)
-		errCh := make(chan error, 4)
+		resultCh := make(chan pb.ProcessResult, 1)
 		go syncer.Process(ctx, resultCh)
-		go func() {
-			for r := range resultCh {
-				for _, e := range r.Errors {
-					errCh <- fmt.Errorf("process error: %s", e.String())
-				}
-			}
-		}()
 
 		executeSQLAndWait(len(expectJobs))
 		syncer.mockFinishJob(expectJobs)
 
 		cancel()
+		select {
+		case r := <-resultCh:
+			require.Empty(t, r.Errors)
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "timeout waiting for syncer.Process result")
+		}
 		syncer.Close()
 		require.True(t, syncer.isClosed())
-		require.Empty(t, errCh)
 
 		testJobs.Lock()
 		jobs := append([]*job(nil), testJobs.jobs...)

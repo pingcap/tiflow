@@ -108,7 +108,9 @@ func (s *Syncer) enableSafeModeInitializationPhase(tctx *tcontext.Context) {
 	if duration > 0 {
 		//nolint:errcheck
 		s.safeMode.Add(tctx, 1) // enable and will revert after 2 * CheckpointFlushInterval
+		s.runWg.Add(1)
 		go func() {
+			defer s.runWg.Done()
 			defer func() {
 				err2 := s.safeMode.Add(tctx, -1)
 				if err2 != nil {
