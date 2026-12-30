@@ -12,8 +12,6 @@ export-fix-sql = true
 # ignore check table's data
 check-struct-only = false
 
-# DM-master must set openapi = true to expose the /apis/ gateway used here.
-# This also enables OpenAPI and Dashboard; see dm/docs/openapi-upgrade.md.
 # Use an https:// address when connecting to a TLS-enabled DM-master.
 dm-addr = "http://127.0.0.1:8261"
 

@@ -25,16 +25,6 @@ Console and report errors retain native connection and filesystem diagnostics, i
 
 Configuration parsing errors are also redacted by default. Use `--redact-info-log=false` on the command line to show their details. Settings in a TOML file cannot be loaded if the file has a syntax error.
 
-## Connecting to DM
-
-The `--dm-addr` option and the `dm-addr` configuration setting use DM-master's
-legacy HTTP gateway under `/apis/`. On DM-master versions that gate this gateway
-with `openapi`, explicitly set `openapi = true` on every DM-master and restart the
-members before using this mode. The default (`false`) no longer exposes these
-routes and requests return HTTP 404. This also enables the newer OpenAPI and
-Dashboard endpoints; review listener access before enabling it. See the
-[DM-master upgrade notes](../dm/docs/openapi-upgrade.md).
-
 ## Connecting to DM with TLS
 
 Use an `https://` address in `--dm-addr` to connect to a TLS-enabled DM-master.
