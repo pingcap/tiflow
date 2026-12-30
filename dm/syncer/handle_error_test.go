@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/go-mysql-org/go-mysql/replication"
+	"github.com/pingcap/tidb/pkg/util/filter"
 	"github.com/pingcap/tiflow/dm/pb"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	"github.com/pingcap/tiflow/dm/syncer/binlogstream"
@@ -112,5 +114,40 @@ func TestHandleError(t *testing.T) {
 			require.Regexp(t, cs.errMsg, err.Error())
 		}
 	}
+	for _, sql := range []string{
+		"DROP DATABASE db",
+		"CREATE USER 'u'@'localhost'",
+		"ALTER USER 'u'@'localhost' IDENTIFIED BY 'test'",
+		"GRANT ALL ON db.* TO 'u'@'localhost'",
+		"ALTER TABLE MySQL.user ADD COLUMN x INT",
+		"RENAME TABLE allowed.t1 TO mysql.t2",
+		"RENAME TABLE allowed.t1 TO t2",
+	} {
+		_, err := syncer.genEvents(ctx, []string{sql})
+		require.Error(t, err, sql)
+	}
+
+	syncer.baList, err = filter.New(true, &filter.Rules{
+		DoTables: []*filter.Table{{Schema: "allowed", Name: "t1"}},
+	})
+	require.NoError(t, err)
+	for _, sql := range []string{
+		"ALTER TABLE disallowed.t1 ADD COLUMN x INT",
+		"ALTER TABLE allowed.t2 ADD COLUMN x INT",
+		"RENAME TABLE allowed.t1 TO disallowed.t2",
+	} {
+		_, err := syncer.genEvents(ctx, []string{sql})
+		require.ErrorContains(t, err, "block-allow list", sql)
+	}
+	const sql = "alter table allowed.t1 add column x int; /* original */"
+	sqls := []string{sql}
+	events, err := syncer.genEvents(ctx, sqls)
+	require.NoError(t, err)
+	require.Equal(t, sql, sqls[0])
+	require.Len(t, events, 1)
+	require.Equal(t, replication.QUERY_EVENT, events[0].Header.EventType)
+	query := events[0].Event.(*replication.QueryEvent)
+	require.Equal(t, "allowed", string(query.Schema))
+	require.Equal(t, "ALTER TABLE `allowed`.`t1` ADD COLUMN `x` INT", string(query.Query))
 	require.NoError(t, mockDB.ExpectationsWereMet())
 }

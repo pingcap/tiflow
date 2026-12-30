@@ -17,6 +17,8 @@ import (
 	"context"
 
 	"go.uber.org/zap"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 )
 
 type logCtxKeyType string
@@ -44,4 +46,22 @@ func AppendZapFieldToCtx(ctx context.Context, newFields ...zap.Field) context.Co
 	fields = append(fields, newFields...)
 
 	return context.WithValue(ctx, &logCtxKey, &fields)
+}
+
+// WithPeer includes the RPC peer address and only verified TLS identities.
+func WithPeer(ctx context.Context) Logger {
+	p, ok := peer.FromContext(ctx)
+	if !ok {
+		return L()
+	}
+	logger := L()
+	if p.Addr != nil {
+		logger = logger.WithFields(zap.Stringer("peer", p.Addr))
+	}
+	if info, ok := p.AuthInfo.(credentials.TLSInfo); ok && len(info.State.VerifiedChains) > 0 {
+		if chain := info.State.VerifiedChains[0]; len(chain) > 0 {
+			logger = logger.WithFields(zap.String("client_cn", chain[0].Subject.CommonName))
+		}
+	}
+	return logger
 }

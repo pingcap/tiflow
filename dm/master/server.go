@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -2670,26 +2671,25 @@ func (s *Server) HandleError(ctx context.Context, req *pb.HandleErrorRequest) (*
 		return resp2, err2
 	}
 
+	taskSources := s.getTaskSourceNameList(req.Task)
+	if len(taskSources) == 0 {
+		return &pb.HandleErrorResponse{
+			Result: false,
+			Msg:    fmt.Sprintf("task %s has no source or not exist, please check the task name and status", req.Task),
+		}, nil
+	}
+
 	sources := req.Sources
-	if len(sources) == 0 {
-		sources = s.getTaskSourceNameList(req.Task)
-		log.L().Info(fmt.Sprintf("sources: %s", sources))
-		if len(sources) == 0 {
+	for _, source := range sources {
+		if !slices.Contains(taskSources, source) {
 			return &pb.HandleErrorResponse{
 				Result: false,
-				Msg:    fmt.Sprintf("task %s has no source or not exist, please check the task name and status", req.Task),
+				Msg:    fmt.Sprintf("source %s does not belong to task %s", source, req.Task),
 			}, nil
 		}
 	}
-
-	workerReq := workerrpc.Request{
-		Type: workerrpc.CmdHandleError,
-		HandleError: &pb.HandleWorkerErrorRequest{
-			Op:        req.Op,
-			Task:      req.Task,
-			BinlogPos: req.BinlogPos,
-			Sqls:      req.Sqls,
-		},
+	if len(sources) == 0 {
+		sources = taskSources
 	}
 
 	workerRespCh := make(chan *pb.CommonWorkerResponse, len(sources))
@@ -2702,6 +2702,15 @@ func (s *Server) HandleError(ctx context.Context, req *pb.HandleErrorRequest) (*
 			if worker == nil {
 				workerRespCh <- errorCommonWorkerResponse(fmt.Sprintf("source %s relevant worker-client not found", source), source, "")
 				return
+			}
+			workerReq := workerrpc.Request{
+				Type: workerrpc.CmdHandleError,
+				HandleError: &pb.HandleWorkerErrorRequest{
+					Op:        req.Op,
+					Task:      req.Task,
+					BinlogPos: req.BinlogPos,
+					Sqls:      req.Sqls,
+				},
 			}
 			var workerResp *pb.CommonWorkerResponse
 			resp, err := worker.SendRequest(ctx, &workerReq, s.cfg.RPCTimeout)
@@ -2815,7 +2824,7 @@ func (s *Server) sharedLogic(ctx context.Context, req interface{}, respPointer i
 	fullMethodName := runtime.FuncForPC(pc).Name()
 	methodName := fullMethodName[strings.LastIndexByte(fullMethodName, '.')+1:]
 
-	log.L().Info("", zap.Any("payload", req), zap.String("request", methodName))
+	log.WithPeer(ctx).Info("", zap.Any("payload", req), zap.String("request", methodName))
 
 	// origin code:
 	//  isLeader, needForward := s.isLeaderAndNeedForward()
