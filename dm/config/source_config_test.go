@@ -16,6 +16,7 @@ package config
 import (
 	"context"
 	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -392,15 +393,17 @@ func TestEmbedSampleFile(t *testing.T) {
 	require.Equal(t, SampleSourceConfig, string(data))
 }
 
-func requireLegacyPassword(t *testing.T, encoded, plaintext string) {
+func requireLegacyPassword(t *testing.T, key []byte, encoded, plaintext string) {
 	t.Helper()
 	decoded, err := base64.StdEncoding.DecodeString(encoded)
 	require.NoError(t, err)
 	require.False(t, encrypt.HasAEADPrefix(decoded))
 	require.Len(t, decoded, aes.BlockSize+1+len(plaintext))
 	require.Equal(t, byte('@'), decoded[aes.BlockSize])
-	decrypted, err := encrypt.Decrypt(decoded)
+	block, err := aes.NewCipher(key)
 	require.NoError(t, err)
+	decrypted := make([]byte, len(decoded)-aes.BlockSize-1)
+	cipher.NewCFBDecrypter(block, decoded[:aes.BlockSize]).XORKeyStream(decrypted, decoded[aes.BlockSize+1:])
 	require.Equal(t, plaintext, string(decrypted))
 }
 
@@ -433,7 +436,7 @@ func TestSourceYamlForDowngrade(t *testing.T) {
 	require.NoError(t, err)
 	newCfg = &SourceConfig{}
 	require.NoError(t, yaml.UnmarshalStrict([]byte(content), newCfg))
-	requireLegacyPassword(t, newCfg.From.Password, plaintext)
+	requireLegacyPassword(t, key, newCfg.From.Password, plaintext)
 
 	encrypt.InitCipher(nil)
 	content, err = originCfg.YamlForDowngrade()

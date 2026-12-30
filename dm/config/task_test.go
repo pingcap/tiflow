@@ -1249,7 +1249,7 @@ func TestTaskYamlForDowngrade(t *testing.T) {
 	require.NoError(t, err)
 	newCfg = &TaskConfig{}
 	require.NoError(t, newCfg.FromYaml(content))
-	requireLegacyPassword(t, newCfg.TargetDB.Password, plaintext)
+	requireLegacyPassword(t, key, newCfg.TargetDB.Password, plaintext)
 
 	encrypt.InitCipher(nil)
 	content, err = originCfg.YamlForDowngrade()
