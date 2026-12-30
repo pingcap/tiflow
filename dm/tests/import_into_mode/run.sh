@@ -271,9 +271,6 @@ function run() {
 	# start full TiDB cluster (PD + TiKV + TiDB) for import-into mode
 	run_downstream_cluster $WORK_DIR
 
-	# Allow local MinIO endpoint for IMPORT INTO on newer TiDB builds.
-	run_sql_tidb "SET GLOBAL tidb_cloud_storage_allowed_endpoints = '127.0.0.1';" || true
-
 	# start dm master and worker
 	run_dm_master $WORK_DIR/master $MASTER_PORT $cur/conf/dm-master.toml
 	check_rpc_alive $cur/../bin/check_master_online 127.0.0.1:$MASTER_PORT
