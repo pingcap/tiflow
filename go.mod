@@ -78,7 +78,7 @@ require (
 	github.com/pingcap/kvproto v0.0.0-20260903062353-65b4e27a438d
 	github.com/pingcap/log v1.1.1-0.20250917021125-19901e015dc9
 	github.com/pingcap/sysutil v1.0.1-0.20240311050922-ae81ee01f3a5
-	github.com/pingcap/tidb v1.1.0-beta.0.20250415053443-ea52376d91c8
+	github.com/pingcap/tidb v0.0.0-20261230060609-aa5243e2382e
 	github.com/pingcap/tidb-dashboard v0.0.0-20240326110213-9768844ff5d7
 	github.com/pingcap/tidb/pkg/parser v0.0.0-20261230060609-aa5243e2382e
 	github.com/prometheus/client_golang v1.23.2
@@ -468,4 +468,6 @@ replace sourcegraph.com/sourcegraph/appdash-data => github.com/sourcegraph/appda
 // otelgrpc.NewServerHandler).
 replace go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc => go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.60.0
 
-replace github.com/pingcap/tidb => github.com/pingcap/tidb v0.0.0-20261230060609-aa5243e2382e
+// go-sqlsmith requires this older TiDB version, whose v1.1.0-beta.0 prefix
+// sorts above the release branch's v0.0.0 pseudo-version.
+exclude github.com/pingcap/tidb v1.1.0-beta.0.20250415053443-ea52376d91c8
