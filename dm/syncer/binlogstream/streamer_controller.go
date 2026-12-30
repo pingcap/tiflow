@@ -154,6 +154,9 @@ type StreamerController struct {
 	// yet. It should be set to nil after sent to caller.
 	lastEventFromUpstream *replication.BinlogEvent
 
+	// lastOriginSQL holds the original submitted SQL for the last replace/inject event.
+	lastOriginSQL string
+
 	// meetError means meeting error when get binlog event
 	// if binlogType is local and meetError is true, then need to create remote binlog stream
 	meetError bool
@@ -387,6 +390,12 @@ func (c *StreamerController) GetEvent(tctx *tcontext.Context) (*replication.Binl
 	return event, op, nil
 }
 
+// LastOriginSQL returns the original submitted SQL for the last replace/inject event,
+// or "" for ordinary upstream events.
+func (c *StreamerController) LastOriginSQL() string {
+	return c.lastOriginSQL
+}
+
 // getEvent gets event from upstream binlog or streamModifier. The maintaining of
 // locations is on its caller.
 func (c *StreamerController) getEvent(tctx *tcontext.Context) (
@@ -401,6 +410,7 @@ func (c *StreamerController) getEvent(tctx *tcontext.Context) (
 		failpoint.Return(nil, 0, pb.ErrorOp_InvalidErrorOp, terror.ErrDBBadConn.Generate())
 	})
 
+	c.lastOriginSQL = ""
 	var status getEventFromFrontOpStatus
 
 LOOP:
@@ -451,7 +461,7 @@ LOOP:
 				op = pb.ErrorOp_Skip
 				break LOOP
 			case pb.ErrorOp_Replace:
-				event, status = c.streamModifier.getEventFromFrontOp()
+				event, c.lastOriginSQL, status = c.streamModifier.getEventFromFrontOp()
 				// this op has been totally consumed, move to next op and also delete
 				// lastEventFromUpstream because it's Replace.
 				if status == eventsExhausted {
@@ -474,7 +484,7 @@ LOOP:
 				op = pb.ErrorOp_Replace
 				break LOOP
 			case pb.ErrorOp_Inject:
-				event, status = c.streamModifier.getEventFromFrontOp()
+				event, c.lastOriginSQL, status = c.streamModifier.getEventFromFrontOp()
 				// this op has been totally consumed, move to next op and return
 				// original upstream event
 				if status == eventsExhausted {
@@ -497,7 +507,7 @@ LOOP:
 		case 1:
 			switch frontOp.op {
 			case pb.ErrorOp_Inject:
-				event, status = c.streamModifier.getEventFromFrontOp()
+				event, c.lastOriginSQL, status = c.streamModifier.getEventFromFrontOp()
 				if status == eventsExhausted {
 					c.streamModifier.next()
 					continue

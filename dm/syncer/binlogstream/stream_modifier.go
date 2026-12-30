@@ -229,20 +229,26 @@ const (
 	eventsExhausted
 )
 
-// getEventFromFrontOp returns (next event in front op, status). Caller should
+// getEventFromFrontOp returns (next event in front op, original SQL, status). Caller should
 // make sure front op is valid.
-func (m *streamModifier) getEventFromFrontOp() (*replication.BinlogEvent, getEventFromFrontOpStatus) {
-	events := m.front().events
+func (m *streamModifier) getEventFromFrontOp() (*replication.BinlogEvent, string, getEventFromFrontOpStatus) {
+	front := m.front()
+	events := front.events
 	if m.nextEventInOp >= len(events) {
-		return nil, eventsExhausted
+		return nil, "", eventsExhausted
 	}
 	op := normal
 	if m.nextEventInOp == len(events)-1 {
 		op = lastEvent
 	}
-	event := events[m.nextEventInOp]
+	idx := m.nextEventInOp
+	event := events[idx]
+	var originSQL string
+	if idx < len(front.originReq.Sqls) {
+		originSQL = strings.TrimSpace(front.originReq.Sqls[idx])
+	}
 	m.nextEventInOp++
-	return event, op
+	return event, originSQL, op
 }
 
 // minIdxLargerOrEqual return an index of m.ops where m.ops[index:] are all equal

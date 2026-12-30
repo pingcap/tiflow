@@ -1251,7 +1251,11 @@ func (ddl *DDLWorker) skipQueryEvent(qec *queryEventContext, ddlInfo *ddlInfo) (
 			ddl.logger.Debug("skip event by balist")
 			return skipReasonBlockAllowList, table, nil
 		}
-		needSkip, err := skipByFilter(ddl.binlogFilter, table, et, qec.originSQL)
+		filterSQL := qec.originSQL
+		if qec.eventContext != nil && qec.filterSQL != "" {
+			filterSQL = qec.filterSQL
+		}
+		needSkip, err := skipByFilter(ddl.binlogFilter, table, et, filterSQL)
 		if err != nil {
 			return "", nil, err
 		}

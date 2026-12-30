@@ -23,9 +23,11 @@ import (
 	"github.com/pingcap/tidb/pkg/parser"
 	"github.com/pingcap/tidb/pkg/util/filter"
 	"github.com/pingcap/tiflow/dm/pb"
+	"github.com/pingcap/tiflow/dm/pkg/binlog"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	"github.com/pingcap/tiflow/dm/syncer/binlogstream"
 	"github.com/pingcap/tiflow/dm/syncer/dbconn"
+	bf "github.com/pingcap/tiflow/pkg/binlog-filter"
 	"github.com/stretchr/testify/require"
 )
 
@@ -179,5 +181,42 @@ func TestHandleError(t *testing.T) {
 	require.Equal(t, "ALTER TABLE `allowed`.`_t1_gho` ADD COLUMN `y` INT", string(events[0].Event.(*replication.QueryEvent).Query))
 	_, err = syncer.genEvents(ctx, []string{"ALTER TABLE allowed._t2_gho ADD COLUMN y INT"})
 	require.ErrorContains(t, err, "block-allow list")
+
+	// Unquoted sql-pattern ignore rules still match the submitted SQL via ec.filterSQL
+	// even though the injected QueryEvent carries the AST-restored backquoted SQL.
+	submittedSQL := "alter table allowed.t1 add column aaa int"
+	events, err = syncer.genEvents(ctx, []string{submittedSQL})
+	require.NoError(t, err)
+	restoredSQL := string(events[0].Event.(*replication.QueryEvent).Query)
+	require.Equal(t, "ALTER TABLE `allowed`.`t1` ADD COLUMN `aaa` INT", restoredSQL)
+	stmt, err := parser.New().ParseOneStmt(restoredSQL, "", "")
+	require.NoError(t, err)
+	binlogFilter, err := bf.NewBinlogEvent(false, []*bf.BinlogEventRule{{
+		SchemaPattern: "allowed",
+		TablePattern:  "t1",
+		SQLPattern:    []string{"alter table .* add column aaa int"},
+		Action:        bf.Ignore,
+	}})
+	require.NoError(t, err)
+	ddlWorker := &DDLWorker{
+		baList:       syncer.baList,
+		binlogFilter: binlogFilter,
+		logger:       syncer.tctx.L(),
+		trackDDL:     func(string, *ddlInfo, *eventContext) error { return nil },
+		saveTablePoint: func(*filter.Table, binlog.Location) {
+		},
+	}
+	qec := &queryEventContext{
+		eventContext: &eventContext{filterSQL: submittedSQL},
+		originSQL:    restoredSQL,
+	}
+	info := &ddlInfo{
+		originDDL:    restoredSQL,
+		stmtCache:    stmt,
+		sourceTables: []*filter.Table{{Schema: "allowed", Name: "t1"}},
+	}
+	skipReason, _, err := ddlWorker.skipQueryEvent(qec, info)
+	require.NoError(t, err)
+	require.Equal(t, skipReasonBinlogFilter, skipReason)
 	require.NoError(t, mockDB.ExpectationsWereMet())
 }
