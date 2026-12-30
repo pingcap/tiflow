@@ -269,7 +269,11 @@ function run() {
 		length == 1 and all(.[];
 			(.syncerBinlog | type == "string" and length > 0) and
 			(.masterBinlog | type == "string" and length > 0) and
-			.syncerBinlog == .masterBinlog)
+			# Relay filenames include a directory suffix, e.g. bin|000001.000004.
+			# Remove only that suffix, keeping the file sequence and byte offset.
+			((if .binlogType == "local" then
+				.syncerBinlog | sub("\\|[0-9]+(?=\\.[0-9]+, [0-9]+\\)$)"; "")
+			else .syncerBinlog end) == .masterBinlog))
 	' "$WORK_DIR/status.log" >/dev/null; then
 		echo "missing binlog status or master binlog is not equal to syncer binlog"
 		cat "$WORK_DIR/status.log"
