@@ -2684,7 +2684,7 @@ func (s *Server) HandleError(ctx context.Context, req *pb.HandleErrorRequest) (*
 		if !slices.Contains(taskSources, source) {
 			return &pb.HandleErrorResponse{
 				Result: false,
-				Msg:    fmt.Sprintf("source %s does not belong to task %s", source, req.Task),
+				Msg:    fmt.Sprintf("source %s not found in task %s", source, req.Task),
 			}, nil
 		}
 	}

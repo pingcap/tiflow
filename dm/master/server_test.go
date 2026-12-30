@@ -3015,7 +3015,7 @@ func TestMasterHandleError(t *testing.T) {
 	resp, err := server.HandleError(ctx, req)
 	require.NoError(t, err)
 	require.False(t, resp.Result)
-	require.Contains(t, resp.Msg, "source other does not belong to task task")
+	require.Contains(t, resp.Msg, "source other not found in task task")
 
 	for i := range sources {
 		mocks[i].EXPECT().HandleError(gomock.Any(), &pb.HandleWorkerErrorRequest{
