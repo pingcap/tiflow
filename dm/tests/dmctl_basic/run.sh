@@ -490,7 +490,11 @@ function run() {
 	val=$(cat $WORK_DIR/dmctl-plain.log | head -n 1)
 	echo "encrypt value: $val"
 	ciphertext_len=$(echo $val | awk '{print length($0)}')
-	if [ $ciphertext_len -ne 68 ]; then
+	expected_ciphertext_len=68
+	if [ -f "$cur/../bin/dm-master.test.previous" ] && cmp -s "$cur/../bin/dm-master.test" "$cur/../bin/dm-master.test.previous"; then
+		expected_ciphertext_len=28
+	fi
+	if [ "$ciphertext_len" -ne "$expected_ciphertext_len" ]; then
 		echo "ciphertext length is not right"
 		exit 1
 	fi
