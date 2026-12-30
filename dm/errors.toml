@@ -2155,7 +2155,7 @@ tags = ["internal", "high"]
 [error.DM-sync-unit-36061]
 message = "fail to handle ddl job for %s"
 description = ""
-workaround = ""
+workaround = "Check the downstream error and table schema. Use `handle-error` to skip or replace the DDL only after ensuring the downstream schema is compatible with subsequent events."
 tags = ["internal", "high"]
 
 [error.DM-sync-unit-36062]

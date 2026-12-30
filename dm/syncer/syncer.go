@@ -1589,6 +1589,7 @@ func (s *Syncer) syncDDL(queueBucket string, db *dbconn.DBConn, ddlJobChan chan 
 		if err != nil {
 			s.execError.Store(err)
 			if !utils.IsContextCanceledError(err) {
+				err = wrapDDLExecuteError(err)
 				err = s.handleEventError(err, ddlJob.startLocation, ddlJob.currentLocation, true, ddlJob.originSQL)
 				s.runFatalChan <- unit.NewProcessError(err)
 			}

@@ -552,16 +552,26 @@ func (s *Server) getTask(ctx context.Context, taskName string, req openapi.DMAPI
 	return task, nil
 }
 
-func (s *Server) getTaskStatus(ctx context.Context, taskName string) ([]openapi.SubTaskStatus, error) {
-	req := openapi.DMAPIGetTaskStatusParams{}
-	if req.SourceNameList == nil || len(*req.SourceNameList) == 0 {
-		sourceNameList := openapi.SourceNameList(s.getTaskSourceNameList(taskName))
-		req.SourceNameList = &sourceNameList
-	}
-	workerStatusList := s.getStatusFromWorkers(ctx, *req.SourceNameList, taskName, true)
-	subTaskStatusList := make([]openapi.SubTaskStatus, 0, len(workerStatusList))
-
-	handleProcessError := func(err *pb.ProcessError) string {
+// setOpenAPIProcessErrors exposes the existing ProcessError fields alongside the
+// legacy message. Redact at the API boundary too, including errors from older workers.
+func setOpenAPIProcessErrors(status *openapi.SubTaskStatus, errors []*pb.ProcessError) {
+	status.Errors = nil
+	status.ErrorMsg = nil
+	processErrors := make([]openapi.ProcessError, 0, len(errors))
+	var builder strings.Builder
+	for _, err := range errors {
+		if err == nil {
+			continue
+		}
+		processErrors = append(processErrors, openapi.ProcessError{
+			ErrCode:    err.ErrCode,
+			ErrClass:   err.ErrClass,
+			ErrScope:   err.ErrScope,
+			ErrLevel:   err.ErrLevel,
+			Message:    redact.Text(err.Message),
+			RawCause:   redact.Text(err.RawCause),
+			Workaround: redact.Text(err.Workaround),
+		})
 		errorMsg := fmt.Sprintf("[code=%d:class=%s:scope=%s:level=%s], Message: %s", err.ErrCode, err.ErrClass, err.ErrScope, err.ErrLevel, err.Message)
 		if err.RawCause != "" {
 			errorMsg = fmt.Sprintf("%s, RawCause: %s", errorMsg, err.RawCause)
@@ -570,18 +580,24 @@ func (s *Server) getTaskStatus(ctx context.Context, taskName string) ([]openapi.
 			errorMsg = fmt.Sprintf("%s, Workaround: %s", errorMsg, err.Workaround)
 		}
 		errorMsg = fmt.Sprintf("%s.", errorMsg)
-		return redact.Text(errorMsg)
+		builder.WriteString(redact.Text(errorMsg))
+		builder.WriteByte('\n')
 	}
-
-	formatProcessErrors := func(errors []*pb.ProcessError) string {
-		var builder strings.Builder
-		for _, err := range errors {
-			builder.WriteString(handleProcessError(err))
-			builder.WriteByte('\n')
-		}
-		return builder.String()
+	if len(processErrors) > 0 {
+		status.Errors = &processErrors
+		errorMsg := builder.String()
+		status.ErrorMsg = &errorMsg
 	}
+}
 
+func (s *Server) getTaskStatus(ctx context.Context, taskName string) ([]openapi.SubTaskStatus, error) {
+	req := openapi.DMAPIGetTaskStatusParams{}
+	if req.SourceNameList == nil || len(*req.SourceNameList) == 0 {
+		sourceNameList := openapi.SourceNameList(s.getTaskSourceNameList(taskName))
+		req.SourceNameList = &sourceNameList
+	}
+	workerStatusList := s.getStatusFromWorkers(ctx, *req.SourceNameList, taskName, true)
+	subTaskStatusList := make([]openapi.SubTaskStatus, 0, len(workerStatusList))
 	for _, workerStatus := range workerStatusList {
 		if workerStatus == nil || workerStatus.SourceStatus == nil {
 			// this should not happen unless the rpc in the worker server has been modified
@@ -665,11 +681,9 @@ func (s *Server) getTaskStatus(ctx context.Context, taskName string) ([]openapi.
 		}
 		// add error if some error happens
 		if subTaskStatus.Result != nil && len(subTaskStatus.Result.Errors) > 0 {
-			errorMsgs := formatProcessErrors(subTaskStatus.Result.Errors)
-			openapiSubTaskStatus.ErrorMsg = &errorMsgs
+			setOpenAPIProcessErrors(&openapiSubTaskStatus, subTaskStatus.Result.Errors)
 		} else if sourceResult := workerStatus.SourceStatus.GetResult(); sourceResult != nil && len(sourceResult.Errors) > 0 {
-			errorMsgs := formatProcessErrors(sourceResult.Errors)
-			openapiSubTaskStatus.ErrorMsg = &errorMsgs
+			setOpenAPIProcessErrors(&openapiSubTaskStatus, sourceResult.Errors)
 		}
 		subTaskStatusList = append(subTaskStatusList, openapiSubTaskStatus)
 	}

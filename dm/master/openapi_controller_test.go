@@ -20,6 +20,7 @@ package master
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -39,6 +40,8 @@ import (
 	"github.com/pingcap/tiflow/dm/pkg/shardddl/optimism"
 	"github.com/pingcap/tiflow/dm/pkg/shardddl/pessimism"
 	"github.com/pingcap/tiflow/dm/pkg/terror"
+	"github.com/pingcap/tiflow/dm/unit"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
 )
@@ -48,6 +51,60 @@ type OpenAPIControllerSuite struct {
 
 	testSource *openapi.Source
 	testTask   *openapi.Task
+}
+
+func TestSetOpenAPIProcessErrors(t *testing.T) {
+	const credentialURL = "s3://bucket/path?access-key=test-access-key&secret-access-key=test-secret-key"
+	ddlError := unit.NewProcessError(terror.WithScope(
+		terror.ErrSyncerUnitHandleDDLFailed.Generate("ALTER TABLE `test`.`t` ADD COLUMN `c` INT"),
+		terror.ScopeDownstream))
+	legacyError := &pb.ProcessError{
+		ErrCode:    10006,
+		ErrClass:   "database",
+		ErrScope:   "downstream",
+		ErrLevel:   "high",
+		Message:    "failed to read " + credentialURL,
+		RawCause:   "cannot access " + credentialURL,
+		Workaround: "check " + credentialURL,
+	}
+	status := openapi.SubTaskStatus{}
+	setOpenAPIProcessErrors(&status, []*pb.ProcessError{ddlError, nil, legacyError})
+	require.NotNil(t, status.Errors)
+	require.Len(t, *status.Errors, 2)
+	require.Equal(t, openapi.ProcessError{
+		ErrCode:    ddlError.ErrCode,
+		ErrClass:   ddlError.ErrClass,
+		ErrScope:   ddlError.ErrScope,
+		ErrLevel:   ddlError.ErrLevel,
+		Message:    ddlError.Message,
+		RawCause:   ddlError.RawCause,
+		Workaround: ddlError.Workaround,
+	}, (*status.Errors)[0])
+	require.Equal(t, int32(10006), (*status.Errors)[1].ErrCode)
+	require.NotNil(t, status.ErrorMsg)
+	require.Contains(t, *status.ErrorMsg, "code=36061:class=sync-unit:scope=downstream:level=high")
+	require.Contains(t, *status.ErrorMsg, "Workaround: "+ddlError.Workaround)
+
+	data, err := json.Marshal(status)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"errors":[`)
+	require.Contains(t, string(data), `"error_msg":`)
+	require.NotContains(t, string(data), "test-access-key")
+	require.NotContains(t, string(data), "test-secret-key")
+	// Conversion must not mutate worker state, including replies from old workers.
+	require.Contains(t, legacyError.Message, "test-secret-key")
+	require.Contains(t, legacyError.RawCause, "test-secret-key")
+	require.Contains(t, legacyError.Workaround, "test-secret-key")
+
+	for _, errors := range [][]*pb.ProcessError{nil, {}, {nil}} {
+		setOpenAPIProcessErrors(&status, errors)
+		require.Nil(t, status.Errors)
+		require.Nil(t, status.ErrorMsg)
+		data, err = json.Marshal(status)
+		require.NoError(t, err)
+		require.NotContains(t, string(data), `"errors"`)
+		require.NotContains(t, string(data), `"error_msg"`)
+	}
 }
 
 func (s *OpenAPIControllerSuite) SetupSuite() {
@@ -566,6 +623,10 @@ func (s *OpenAPIControllerSuite) TestTaskStatusSourceErrorFallback() {
 		s.NotNil(statusList[0].ErrorMsg)
 		s.Contains(*statusList[0].ErrorMsg, "code=10001")
 		s.Contains(*statusList[0].ErrorMsg, "scope=upstream")
+		s.Require().NotNil(statusList[0].Errors)
+		s.Require().Len(*statusList[0].Errors, 1)
+		s.Equal(int32(10001), (*statusList[0].Errors)[0].ErrCode)
+		s.Equal("upstream", (*statusList[0].Errors)[0].ErrScope)
 	}
 
 	// case 2: subtask error should take precedence over source error
@@ -614,6 +675,10 @@ func (s *OpenAPIControllerSuite) TestTaskStatusSourceErrorFallback() {
 		s.NotNil(statusList[0].ErrorMsg)
 		s.Contains(*statusList[0].ErrorMsg, "subtask-raw-cause")
 		s.NotContains(*statusList[0].ErrorMsg, "dial tcp 127.0.0.1:3306")
+		s.Require().NotNil(statusList[0].Errors)
+		s.Require().Len(*statusList[0].Errors, 1)
+		s.Equal(int32(12345), (*statusList[0].Errors)[0].ErrCode)
+		s.Equal("subtask-raw-cause", (*statusList[0].Errors)[0].RawCause)
 	}
 }
 
