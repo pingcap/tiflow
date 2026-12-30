@@ -420,4 +420,14 @@ func TestSourceYamlForDowngrade(t *testing.T) {
 	decryptedPass, err := utils.Decrypt(newCfg.From.Password)
 	require.NoError(t, err)
 	require.Equal(t, originCfg.From.Password, decryptedPass)
+
+	encrypt.InitCipher(nil)
+	content, err = newCfg.YamlForDowngrade()
+	require.ErrorContains(t, err, "not initialized")
+	require.Empty(t, content)
+
+	encrypt.InitCipher([]byte("invalid"))
+	content, err = originCfg.YamlForDowngrade()
+	require.Error(t, err)
+	require.Empty(t, content)
 }

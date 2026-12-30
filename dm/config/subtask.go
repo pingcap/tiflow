@@ -568,18 +568,14 @@ func (c *SubTaskConfig) DecryptedClone() (*SubTaskConfig, error) {
 		return nil, err
 	}
 
-	var (
-		pswdTo   string
-		pswdFrom string
-	)
-	if len(clone.To.Password) > 0 {
-		pswdTo = utils.DecryptOrPlaintext(clone.To.Password)
+	clone.To.Password, err = utils.DecryptIfEncrypted(clone.To.Password)
+	if err != nil {
+		return nil, err
 	}
-	if len(clone.From.Password) > 0 {
-		pswdFrom = utils.DecryptOrPlaintext(clone.From.Password)
+	clone.From.Password, err = utils.DecryptIfEncrypted(clone.From.Password)
+	if err != nil {
+		return nil, err
 	}
-	clone.From.Password = pswdFrom
-	clone.To.Password = pswdTo
 
 	return clone, nil
 }

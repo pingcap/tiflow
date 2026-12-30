@@ -394,12 +394,23 @@ func LoadFromFile(path string) (*SourceConfig, error) {
 	return SourceCfgFromYaml(string(content))
 }
 
+func passwordForDowngrade(password string) (string, error) {
+	plaintext, err := utils.DecryptIfEncrypted(password)
+	if err != nil {
+		return "", err
+	}
+	return utils.EncryptIfInitialized(plaintext)
+}
+
 // YamlForDowngrade returns YAML format represents of config for downgrade.
 func (c *SourceConfig) YamlForDowngrade() (string, error) {
 	s := NewSourceConfigForDowngrade(c)
 
-	// try to encrypt password
-	s.From.Password = utils.EncryptOrPlaintext(utils.DecryptOrPlaintext(c.From.Password))
+	var err error
+	s.From.Password, err = passwordForDowngrade(s.From.Password)
+	if err != nil {
+		return "", err
+	}
 	s.omitDefaultVals()
 	return s.Yaml()
 }

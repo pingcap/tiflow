@@ -30,6 +30,14 @@ func Encrypt(plaintext string) (string, error) {
 	return base64.StdEncoding.EncodeToString(ciphertext), nil
 }
 
+// EncryptIfInitialized preserves plaintext only when no key is configured.
+func EncryptIfInitialized(plaintext string) (string, error) {
+	if !encrypt.IsInitialized() {
+		return plaintext, nil
+	}
+	return Encrypt(plaintext)
+}
+
 // EncryptOrPlaintext tries to encrypt plaintext to base64 encoded ciphertext or return plaintext.
 // dm-master might not set customized key, so we should handle the error and return plaintext directly.
 func EncryptOrPlaintext(plaintext string) string {
@@ -63,4 +71,21 @@ func DecryptOrPlaintext(ciphertextB64 string) string {
 		return ciphertextB64
 	}
 	return plaintext
+}
+
+// DecryptIfEncrypted accepts plaintext and legacy passwords but requires
+// authenticated ciphertexts to decrypt successfully.
+func DecryptIfEncrypted(ciphertextB64 string) (string, error) {
+	ciphertext, err := base64.StdEncoding.DecodeString(ciphertextB64)
+	if err != nil {
+		return ciphertextB64, nil
+	}
+	plaintext, err := encrypt.Decrypt(ciphertext)
+	if err != nil {
+		if encrypt.HasAEADPrefix(ciphertext) {
+			return "", err
+		}
+		return ciphertextB64, nil
+	}
+	return string(plaintext), nil
 }

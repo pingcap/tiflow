@@ -100,6 +100,15 @@ func TestSubTask(t *testing.T) {
 	cfg.ValidatorCfg = ValidatorConfig{Mode: "invalid-mode"}
 	err = cfg.Adjust(true)
 	require.True(t, terror.ErrConfigValidationMode.Equal(err))
+
+	encrypt.InitCipher(nil)
+	cfg.From.Password = encryptedPass
+	_, err = cfg.DecryptedClone()
+	require.ErrorContains(t, err, "not initialized")
+	cfg.From.Password = ""
+	cfg.To.Password = encryptedPass
+	_, err = cfg.DecryptedClone()
+	require.ErrorContains(t, err, "not initialized")
 }
 
 func TestSubTaskAdjustFail(t *testing.T) {

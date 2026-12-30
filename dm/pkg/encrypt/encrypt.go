@@ -24,7 +24,16 @@ import (
 	"github.com/pingcap/tiflow/pkg/errors"
 )
 
-var ivSep = []byte("@") // ciphertext format: iv + ivSep + encrypted-plaintext
+var (
+	ivSep = []byte("@")
+	// Byte aes.BlockSize must differ from the legacy CFB separator.
+	gcmPrefix = []byte("dm-password-gcm-v1@")
+)
+
+// HasAEADPrefix reports whether ciphertext requires authenticated decryption.
+func HasAEADPrefix(ciphertext []byte) bool {
+	return bytes.HasPrefix(ciphertext, gcmPrefix)
+}
 
 // Cipher is the interface for encrypt/decrypt.
 type Cipher interface {
@@ -83,26 +92,43 @@ func (c *aesCipher) Encrypt(plaintext []byte) ([]byte, error) {
 		return nil, terror.ErrEncryptGenCipher.Delegate(err)
 	}
 
-	iv, err := genIV(block.BlockSize())
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, terror.ErrEncryptGenCipher.Delegate(err)
+	}
+	nonce, err := genIV(gcm.NonceSize())
 	if err != nil {
 		return nil, err
 	}
 
-	ciphertext := make([]byte, 0, len(iv)+len(ivSep)+len(plaintext))
-	ciphertext = append(ciphertext, iv...)
-	ciphertext = append(ciphertext, ivSep...)
-	ciphertext = append(ciphertext, plaintext...) // will be overwrite by XORKeyStream
-
-	stream := cipher.NewCFBEncrypter(block, iv)
-	stream.XORKeyStream(ciphertext[len(iv)+len(ivSep):], plaintext)
-
-	return ciphertext, nil
+	ciphertext := make([]byte, 0, len(gcmPrefix)+len(nonce)+len(plaintext)+gcm.Overhead())
+	ciphertext = append(ciphertext, gcmPrefix...)
+	ciphertext = append(ciphertext, nonce...)
+	return gcm.Seal(ciphertext, nonce, plaintext, gcmPrefix), nil
 }
 
 func (c *aesCipher) Decrypt(ciphertext []byte) ([]byte, error) {
 	block, err := aes.NewCipher(c.secretKey)
 	if err != nil {
 		return nil, err
+	}
+
+	if HasAEADPrefix(ciphertext) {
+		gcm, err := cipher.NewGCM(block)
+		if err != nil {
+			return nil, terror.ErrEncryptGenCipher.Delegate(err)
+		}
+		headerLen := len(gcmPrefix) + gcm.NonceSize()
+		minLen := headerLen + gcm.Overhead()
+		if len(ciphertext) < minLen {
+			return nil, terror.ErrCiphertextLenNotValid.Generate(minLen, len(ciphertext))
+		}
+		nonce := ciphertext[len(gcmPrefix):headerLen]
+		plaintext, err := gcm.Open(nil, nonce, ciphertext[headerLen:], gcmPrefix)
+		if err != nil {
+			return nil, terror.ErrCiphertextContextNotValid.Generate()
+		}
+		return plaintext, nil
 	}
 
 	if len(ciphertext) < block.BlockSize()+len(ivSep) {

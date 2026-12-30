@@ -14,6 +14,8 @@
 package utils
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
 	"testing"
@@ -64,4 +66,75 @@ func TestEncrypt(t *testing.T) {
 	require.ErrorContains(t, err, "not initialized")
 	require.Equal(t, "", plaintext2)
 	require.Equal(t, base64Str, DecryptOrPlaintext(base64Str))
+}
+
+func TestEncryptIfInitialized(t *testing.T) {
+	t.Cleanup(func() {
+		encrypt.InitCipher(nil)
+	})
+	const password = "abc@123"
+	encrypt.InitCipher(nil)
+	got, err := EncryptIfInitialized(password)
+	require.NoError(t, err)
+	require.Equal(t, password, got)
+
+	encrypt.InitCipher(make([]byte, 32))
+	got, err = EncryptIfInitialized(password)
+	require.NoError(t, err)
+	require.NotEqual(t, password, got)
+	plaintext, err := DecryptIfEncrypted(got)
+	require.NoError(t, err)
+	require.Equal(t, password, plaintext)
+
+	encrypt.InitCipher([]byte("invalid"))
+	got, err = EncryptIfInitialized(password)
+	require.Error(t, err)
+	require.Empty(t, got)
+}
+
+func TestDecryptIfEncrypted(t *testing.T) {
+	t.Cleanup(func() {
+		encrypt.InitCipher(nil)
+	})
+	key := make([]byte, 32)
+	encrypt.InitCipher(key)
+	for _, password := range []string{"", "abc@123", "YWJj"} {
+		got, err := DecryptIfEncrypted(password)
+		require.NoError(t, err)
+		require.Equal(t, password, got)
+	}
+
+	const password = "legacy password"
+	block, err := aes.NewCipher(key)
+	require.NoError(t, err)
+	iv := make([]byte, aes.BlockSize)
+	legacy := append(iv, '@')
+	legacy = append(legacy, password...)
+	cipher.NewCFBEncrypter(block, iv).XORKeyStream(legacy[len(iv)+1:], []byte(password))
+	encoded := base64.StdEncoding.EncodeToString(legacy)
+	got, err := DecryptIfEncrypted(encoded)
+	require.NoError(t, err)
+	require.Equal(t, password, got)
+
+	ciphertext, err := encrypt.Encrypt([]byte(password))
+	require.NoError(t, err)
+	valid := base64.StdEncoding.EncodeToString(ciphertext)
+	ciphertext[len(ciphertext)-1] ^= 1
+	got, err = DecryptIfEncrypted(base64.StdEncoding.EncodeToString(ciphertext))
+	require.Error(t, err)
+	require.Empty(t, got)
+
+	encrypt.InitCipher(nil)
+	got, err = DecryptIfEncrypted(encoded)
+	require.NoError(t, err)
+	require.Equal(t, encoded, got)
+	got, err = DecryptIfEncrypted(valid)
+	require.ErrorContains(t, err, "not initialized")
+	require.Empty(t, got)
+
+	key[0] = 1
+	encrypt.InitCipher(key)
+	got, err = DecryptIfEncrypted(valid)
+	require.Error(t, err)
+	require.Empty(t, got)
 }
