@@ -138,7 +138,7 @@ func (s *Syncer) genEvents(ctx context.Context, sqls []string) ([]*replication.B
 			// Execute only the parsed DDL and preserve the original SQL for binlog list.
 			var restored strings.Builder
 			if err := node.Restore(&format.RestoreCtx{
-				Flags: format.DefaultRestoreFlags | format.RestoreTiDBSpecialComment | format.RestoreStringWithoutDefaultCharset | format.RestoreStringEscapeBackslash,
+				Flags: format.DefaultRestoreFlags | format.RestoreTiDBSpecialComment | format.RestoreStringWithoutDefaultCharset,
 				In:    &restored,
 			}); err != nil {
 				return nil, terror.ErrRestoreASTNode.Delegate(err)

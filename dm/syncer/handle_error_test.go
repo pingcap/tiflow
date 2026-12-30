@@ -160,12 +160,13 @@ func TestHandleError(t *testing.T) {
 	require.Equal(t, "allowed", string(query.Schema))
 	require.Equal(t, "ALTER TABLE `allowed`.`t1` ADD COLUMN `x` INT", string(query.Query))
 
-	// Escaped backslashes must survive restore and remain parseable on replay.
+	// Escaped backslashes must survive restore and preserve the default value on replay.
 	backslashSQL := "ALTER TABLE allowed.t1 ADD COLUMN s VARCHAR(32) DEFAULT 'tail\\\\\\\\'"
 	events, err = syncer.genEvents(ctx, []string{backslashSQL})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	restoredBackslash := string(events[0].Event.(*replication.QueryEvent).Query)
+	require.Equal(t, "ALTER TABLE `allowed`.`t1` ADD COLUMN `s` VARCHAR(32) DEFAULT 'tail\\\\\\\\'", restoredBackslash)
 	_, err = parser.New().ParseOneStmt(restoredBackslash, "", "")
 	require.NoError(t, err, restoredBackslash)
 
