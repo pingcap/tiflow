@@ -123,7 +123,14 @@ func (s *Syncer) genEvents(ctx context.Context, sqls []string) ([]*replication.B
 				if filter.IsSystemSchema(strings.ToLower(table.Schema)) {
 					return nil, terror.ErrSyncerEvent.Generatef("system schema %s is not allowed in handle-error", table.Schema)
 				}
-				if s.baList != nil && s.skipByTable(table) {
+				checkTable := table
+				if s.onlineDDL != nil {
+					checkTable = &filter.Table{
+						Schema: table.Schema,
+						Name:   s.onlineDDL.RealName(table.Name),
+					}
+				}
+				if s.baList != nil && s.skipByTable(checkTable) {
 					return nil, terror.ErrSyncerEvent.Generatef("table %s is excluded by the block-allow list", table)
 				}
 			}
@@ -131,7 +138,7 @@ func (s *Syncer) genEvents(ctx context.Context, sqls []string) ([]*replication.B
 			// Execute only the parsed DDL and preserve the original SQL for binlog list.
 			var restored strings.Builder
 			if err := node.Restore(&format.RestoreCtx{
-				Flags: format.DefaultRestoreFlags | format.RestoreTiDBSpecialComment | format.RestoreStringWithoutDefaultCharset,
+				Flags: format.DefaultRestoreFlags | format.RestoreTiDBSpecialComment | format.RestoreStringWithoutDefaultCharset | format.RestoreStringEscapeBackslash,
 				In:    &restored,
 			}); err != nil {
 				return nil, terror.ErrRestoreASTNode.Delegate(err)

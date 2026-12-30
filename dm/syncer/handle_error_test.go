@@ -16,9 +16,11 @@ package syncer
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/go-mysql-org/go-mysql/replication"
+	"github.com/pingcap/tidb/pkg/parser"
 	"github.com/pingcap/tidb/pkg/util/filter"
 	"github.com/pingcap/tiflow/dm/pb"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
@@ -26,6 +28,14 @@ import (
 	"github.com/pingcap/tiflow/dm/syncer/dbconn"
 	"github.com/stretchr/testify/require"
 )
+
+type realNameOnlinePlugin struct {
+	mockOnlinePlugin
+}
+
+func (realNameOnlinePlugin) RealName(table string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(table, "_"), "_gho")
+}
 
 func TestHandleError(t *testing.T) {
 	t.Parallel()
@@ -149,5 +159,24 @@ func TestHandleError(t *testing.T) {
 	query := events[0].Event.(*replication.QueryEvent)
 	require.Equal(t, "allowed", string(query.Schema))
 	require.Equal(t, "ALTER TABLE `allowed`.`t1` ADD COLUMN `x` INT", string(query.Query))
+
+	// Escaped backslashes must survive restore and remain parseable on replay.
+	backslashSQL := "ALTER TABLE allowed.t1 ADD COLUMN s VARCHAR(32) DEFAULT 'tail\\\\\\\\'"
+	events, err = syncer.genEvents(ctx, []string{backslashSQL})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	restoredBackslash := string(events[0].Event.(*replication.QueryEvent).Query)
+	_, err = parser.New().ParseOneStmt(restoredBackslash, "", "")
+	require.NoError(t, err, restoredBackslash)
+
+	// Online-DDL shadow tables should map to their real table name for baList checks
+	// while keeping the original shadow table name in the restored event.
+	syncer.onlineDDL = realNameOnlinePlugin{}
+	events, err = syncer.genEvents(ctx, []string{"ALTER TABLE allowed._t1_gho ADD COLUMN y INT"})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, "ALTER TABLE `allowed`.`_t1_gho` ADD COLUMN `y` INT", string(events[0].Event.(*replication.QueryEvent).Query))
+	_, err = syncer.genEvents(ctx, []string{"ALTER TABLE allowed._t2_gho ADD COLUMN y INT"})
+	require.ErrorContains(t, err, "block-allow list")
 	require.NoError(t, mockDB.ExpectationsWereMet())
 }
