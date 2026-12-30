@@ -51,6 +51,11 @@ func TestCipher(t *testing.T) {
 
 		_, err = Decrypt(ciphertext[:len(gcmPrefix)])
 		require.Error(t, err)
+		mutatedHeader := append([]byte(nil), ciphertext...)
+		mutatedHeader[aes.BlockSize] = ivSep[0]
+		require.True(t, HasAEADPrefix(mutatedHeader))
+		_, err = Decrypt(mutatedHeader)
+		require.Error(t, err)
 		for i := len(gcmPrefix); i < len(ciphertext); i++ {
 			ciphertext[i] ^= 1
 			_, err = Decrypt(ciphertext)

@@ -116,6 +116,11 @@ func TestDecryptIfEncrypted(t *testing.T) {
 	ciphertext, err := encrypt.Encrypt([]byte(password))
 	require.NoError(t, err)
 	valid := base64.StdEncoding.EncodeToString(ciphertext)
+	mutatedHeader := append([]byte(nil), ciphertext...)
+	mutatedHeader[16] = '@'
+	got, err = DecryptIfEncrypted(base64.StdEncoding.EncodeToString(mutatedHeader))
+	require.Error(t, err)
+	require.Empty(t, got)
 	ciphertext[len(ciphertext)-1] ^= 1
 	got, err = DecryptIfEncrypted(base64.StdEncoding.EncodeToString(ciphertext))
 	require.Error(t, err)

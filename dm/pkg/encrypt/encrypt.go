@@ -26,13 +26,15 @@ import (
 
 var (
 	ivSep = []byte("@")
-	// Byte aes.BlockSize must differ from the legacy CFB separator.
-	gcmPrefix = []byte("dm-password-gcm-v1@")
+	// Byte aes.BlockSize must differ from the legacy CFB separator, and any
+	// malformed header sharing gcmFamilyPrefix is rejected before legacy CFB.
+	gcmFamilyPrefix = []byte("dm-password-gcm-")
+	gcmPrefix       = []byte("dm-password-gcm-v1@")
 )
 
-// HasAEADPrefix reports whether ciphertext requires authenticated decryption.
+// HasAEADPrefix reports whether ciphertext carries an AEAD header prefix.
 func HasAEADPrefix(ciphertext []byte) bool {
-	return bytes.HasPrefix(ciphertext, gcmPrefix)
+	return bytes.HasPrefix(ciphertext, gcmFamilyPrefix)
 }
 
 // Cipher is the interface for encrypt/decrypt.
@@ -114,6 +116,9 @@ func (c *aesCipher) Decrypt(ciphertext []byte) ([]byte, error) {
 	}
 
 	if HasAEADPrefix(ciphertext) {
+		if !bytes.HasPrefix(ciphertext, gcmPrefix) {
+			return nil, terror.ErrCiphertextContextNotValid.Generate()
+		}
 		gcm, err := cipher.NewGCM(block)
 		if err != nil {
 			return nil, terror.ErrEncryptGenCipher.Delegate(err)
