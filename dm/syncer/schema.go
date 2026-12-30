@@ -79,7 +79,7 @@ func (s *Syncer) OperateSchema(ctx context.Context, req *pb.OperateWorkerSchemaR
 		}
 
 		result := bytes.NewBuffer(make([]byte, 0, 512))
-		err2 := executor.ConstructResultOfShowCreateTable(s.sessCtx, ti, autoid.Allocators{}, result)
+		err2 := executor.ConstructResultOfShowCreateTable(s.sessCtx, ast.NewCIStr(req.Database), ti, autoid.Allocators{}, result)
 		return conn.CreateTableSQLToOneRow(result.String()), err2
 
 	case pb.SchemaOp_SetSchema:

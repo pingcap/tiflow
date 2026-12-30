@@ -25,6 +25,7 @@ import (
 	"github.com/pingcap/tidb/pkg/executor"
 	"github.com/pingcap/tidb/pkg/meta/autoid"
 	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/util/filter"
 	"github.com/pingcap/tidb/pkg/util/mock"
 	regexprrouter "github.com/pingcap/tidb/pkg/util/regexpr-router"
@@ -262,7 +263,7 @@ func (c *AgentImpl) FetchTableStmt(ctx context.Context, jobID string, cfg *confi
 	}
 
 	result := bytes.NewBuffer(make([]byte, 0, 512))
-	err = executor.ConstructResultOfShowCreateTable(mock.NewContext(), ti, autoid.Allocators{}, result)
+	err = executor.ConstructResultOfShowCreateTable(mock.NewContext(), ast.NewCIStr(sourceTable.Schema), ti, autoid.Allocators{}, result)
 	if err != nil {
 		return "", errors.Trace(err)
 	}
