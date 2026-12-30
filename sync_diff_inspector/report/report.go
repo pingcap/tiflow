@@ -113,7 +113,7 @@ func (r *Report) getSortedTables() [][]string {
 	equalTables := make([][]string, 0)
 	for schema, tableMap := range r.TableResults {
 		for table, result := range tableMap {
-			if result.StructEqual && result.DataEqual {
+			if result.MeetError == nil && result.StructEqual && result.DataEqual {
 				equalRow := make([]string, 0, 3)
 				equalRow = append(equalRow, dbutil.TableName(schema, table))
 				equalRow = append(equalRow, strconv.FormatInt(result.UpCount, 10))
@@ -130,7 +130,7 @@ func (r *Report) getDiffRows() [][]string {
 	diffRows := make([][]string, 0)
 	for schema, tableMap := range r.TableResults {
 		for table, result := range tableMap {
-			if result.StructEqual && result.DataEqual {
+			if result.MeetError != nil || (result.StructEqual && result.DataEqual) {
 				continue
 			}
 			diffRow := make([]string, 0)
@@ -175,9 +175,15 @@ func (r *Report) CalculateTotalSize(ctx context.Context, db *sql.DB) {
 // CommitSummary commit summary info
 func (r *Report) CommitSummary() error {
 	passNum, failedNum, skippedNum := int32(0), int32(0), int32(0)
-	for _, tableMap := range r.TableResults {
-		for _, result := range tableMap {
-			if result.StructEqual && result.DataEqual {
+	var comparisonErrors []string
+	for schema, tableMap := range r.TableResults {
+		for table, result := range tableMap {
+			// Init marks both checks equal until a difference is found. A failed
+			// comparison can leave those defaults in place.
+			if result.MeetError != nil {
+				comparisonErrors = append(comparisonErrors, fmt.Sprintf("%s: %s",
+					dbutil.TableName(schema, table), utils.DiagnosticError(result.MeetError)))
+			} else if result.StructEqual && result.DataEqual {
 				passNum++
 			} else if !common.AllTableExist(result.TableLack) {
 				skippedNum++
@@ -206,9 +212,21 @@ func (r *Report) CommitSummary() error {
 	summaryFile.WriteString("\n")
 
 	summaryFile.WriteString("Comparison Result\n\n\n\n")
-	summaryFile.WriteString("The table structure and data in following tables are equivalent\n\n")
+	if len(comparisonErrors) > 0 {
+		sort.Strings(comparisonErrors)
+		summaryFile.WriteString("Comparison failed for the following tables:\n")
+		for _, msg := range comparisonErrors {
+			fmt.Fprintln(summaryFile, msg)
+		}
+		summaryFile.WriteString("\n")
+	}
 	equalTables := r.getSortedTables()
 	if len(equalTables) > 0 {
+		if len(comparisonErrors) > 0 {
+			summaryFile.WriteString("Tables with matching structure and data:\n\n")
+		} else {
+			summaryFile.WriteString("The table structure and data in following tables are equivalent\n\n")
+		}
 		tableString := &strings.Builder{}
 		table := tablewriter.NewWriter(tableString)
 		table.SetHeader([]string{"Table", "UpCount", "DownCount"})
@@ -219,7 +237,7 @@ func (r *Report) CommitSummary() error {
 		summaryFile.WriteString(tableString.String())
 		summaryFile.WriteString("\n\n")
 	}
-	if r.Result == Fail || r.SkippedNum != 0 {
+	if r.FailedNum != 0 || r.SkippedNum != 0 {
 		summaryFile.WriteString("The following tables contains inconsistent data\n\n")
 		tableString := &strings.Builder{}
 		table := tablewriter.NewWriter(tableString)
@@ -243,7 +261,7 @@ func (r *Report) Print(w io.Writer) error {
 	if r.Result == Pass && r.SkippedNum == 0 {
 		summary.WriteString(fmt.Sprintf("A total of %d table have been compared and all are equal.\n", r.FailedNum+r.PassNum+r.SkippedNum))
 		summary.WriteString(fmt.Sprintf("You can view the comparison details through '%s/%s'\n", r.task.OutputDir, config.LogFileName))
-	} else if r.Result == Fail || r.SkippedNum != 0 {
+	} else if r.Result != Error {
 		for schema, tableMap := range r.TableResults {
 			for table, result := range tableMap {
 				if !result.StructEqual {

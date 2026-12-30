@@ -20,6 +20,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"strings"
 	"testing"
 
 	"github.com/BurntSushi/toml"
@@ -568,4 +569,75 @@ func TestLoadReportRecomputesResultFromSerializedTableResults(t *testing.T) {
 	require.Equal(t, Fail, resumed.Result)
 	require.Nil(t, resumed.TableResults["test"]["tbl"].MeetError)
 	require.False(t, resumed.TableResults["test"]["tbl"].DataEqual)
+}
+
+func TestCommitSummaryComparisonErrors(t *testing.T) {
+	redact := dmlog.IsRedactLogEnabled()
+	t.Cleanup(func() { dmlog.SetRedactLog(redact) })
+	dmlog.SetRedactLog(false)
+
+	dir := t.TempDir()
+	r := NewReport(&config.TaskConfig{OutputDir: dir})
+	r.Init([]*common.TableDiff{
+		{Schema: "shop", Table: "orders"},
+		{Schema: "shop", Table: "items"},
+	}, nil, nil)
+	r.SetTableMeetError("shop", "orders", errors.New("No database selected"))
+	r.SetTableMeetError("shop", "items", errors.New("checksum failed"))
+
+	require.NoError(t, r.CommitSummary())
+	data, err := os.ReadFile(path.Join(dir, "summary.txt"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "Comparison failed for the following tables:\n"+
+		"`shop`.`items`: checksum failed\n`shop`.`orders`: No database selected\n")
+	require.NotContains(t, string(data), "equivalent")
+	require.NotContains(t, string(data), "UPCOUNT")
+	require.Zero(t, r.PassNum)
+
+	dmlog.SetRedactLog(true)
+	require.NoError(t, r.CommitSummary())
+	data, err = os.ReadFile(path.Join(dir, "summary.txt"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "`shop`.`orders`: details redacted")
+	require.NotContains(t, string(data), "No database selected")
+}
+
+func TestCommitSummaryMixedResults(t *testing.T) {
+	dir := t.TempDir()
+	r := NewReport(&config.TaskConfig{OutputDir: dir})
+	r.Init([]*common.TableDiff{
+		{Schema: "shop", Table: "matched"},
+		{Schema: "shop", Table: "changed"},
+		{Schema: "shop", Table: "orders"},
+		{Schema: "shop", Table: "missing"},
+	}, nil, nil)
+	r.SetTableStructCheckResult("shop", "changed", false, false, common.AllTableExistFlag)
+	// A later error takes precedence over a partial comparison.
+	r.SetTableStructCheckResult("shop", "orders", false, false, common.AllTableExistFlag)
+	r.SetTableMeetError("shop", "orders", errors.New("checksum failed"))
+
+	require.NoError(t, r.CommitSummary())
+	data, err := os.ReadFile(path.Join(dir, "summary.txt"))
+	require.NoError(t, err)
+	summary := string(data)
+	require.NotContains(t, summary, "equivalent")
+	require.Contains(t, summary, "`shop`.`orders`: ")
+	require.Equal(t, 1, strings.Count(summary, "`shop`.`orders`"))
+	require.Contains(t, summary, "| `shop`.`matched`")
+	require.Contains(t, summary, "| `shop`.`changed`")
+	require.Equal(t, int32(1), r.FailedNum)
+
+	r.SetTableStructCheckResult("shop", "missing", false, true, common.DownstreamTableLackFlag)
+	require.NoError(t, r.CommitSummary())
+	data, err = os.ReadFile(path.Join(dir, "summary.txt"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "| `shop`.`missing` | skipped")
+	require.Equal(t, int32(1), r.PassNum)
+	require.Equal(t, int32(1), r.FailedNum)
+	require.Equal(t, int32(1), r.SkippedNum)
+
+	var out bytes.Buffer
+	require.NoError(t, r.Print(&out))
+	require.Contains(t, out.String(), "error occurred in `shop`.`orders`")
+	require.NotContains(t, out.String(), "The rest of tables are all equal")
 }
