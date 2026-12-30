@@ -1047,8 +1047,8 @@ func (s *OpenAPIViewSuite) TestTaskRoundTripKeepsStorageCredentials() {
 	oldSubTaskCfg := s1.scheduler.GetSubTaskCfgsByTask(task.Name)[source1Name]
 	s.Contains(oldSubTaskCfg.LoaderConfig.Dir, "private-sk")
 
-	// Clients read the full task and submit it back with PUT, or delete the task
-	// with keep_meta and create it again, so the stored data_dir must be returned.
+	// Read responses hide storage credentials. PUT restores unchanged redacted
+	// URLs; recreating a deleted task requires explicitly supplying credentials.
 	result = testutil.NewRequest().Get(taskURL).GoWithHTTPHandler(s.T(), s1.openapiHandles)
 	s.Equal(http.StatusOK, result.Code())
 	var taskList openapi.GetTaskListResponse
@@ -1470,25 +1470,48 @@ func (s *OpenAPIViewSuite) TestTaskAPI() {
 	result = testutil.NewRequest().Post(convertURL).WithJsonBody(convertReq).GoWithHTTPHandler(s.T(), s1.openapiHandles)
 	s.Equal(http.StatusBadRequest, result.Code()) // not valid req
 
-	// from task to taskConfig
-	convertReq.Task = &task
+	// The YAML editor converts user input and submits the returned Task. Keep
+	// explicit storage credentials in both conversion directions.
+	converterTask := task
+	converterFull := *task.SourceConfig.FullMigrateConf
+	converterDataDir := "s3://bucket/dump?access-key=new-ak&secret-access-key=new-sk"
+	converterFull.DataDir = &converterDataDir
+	converterTask.SourceConfig.FullMigrateConf = &converterFull
+	convertReq.Task = &converterTask
 	result = testutil.NewRequest().Post(convertURL).WithJsonBody(convertReq).GoWithHTTPHandler(s.T(), s1.openapiHandles)
-	s.Equal(http.StatusOK, result.Code())
-	s.NoError(result.UnmarshalBodyToObject(&convertResp))
+	s.Require().Equal(http.StatusOK, result.Code(), result.Recorder.Body.String())
+	s.Require().NoError(result.UnmarshalBodyToObject(&convertResp))
 	s.NotNil(convertResp.Task)
 	s.NotNil(convertResp.TaskConfigFile)
+	s.Require().NotNil(convertResp.Task.SourceConfig.FullMigrateConf)
+	s.Require().NotNil(convertResp.Task.SourceConfig.FullMigrateConf.DataDir)
+	s.Equal(converterDataDir, *convertResp.Task.SourceConfig.FullMigrateConf.DataDir)
 	taskConfigFile := convertResp.TaskConfigFile
 
 	// from taskCfg to task
 	convertReq.Task = nil
 	convertReq.TaskConfigFile = &taskConfigFile
 	result = testutil.NewRequest().Post(convertURL).WithJsonBody(convertReq).GoWithHTTPHandler(s.T(), s1.openapiHandles)
-	s.Equal(http.StatusOK, result.Code())
-	s.NoError(result.UnmarshalBodyToObject(&convertResp))
+	s.Require().Equal(http.StatusOK, result.Code(), result.Recorder.Body.String())
+	s.Require().NoError(result.UnmarshalBodyToObject(&convertResp))
 	s.NotNil(convertResp.Task)
 	s.NotNil(convertResp.TaskConfigFile)
+	s.Require().NotNil(convertResp.Task.SourceConfig.FullMigrateConf)
+	s.Require().NotNil(convertResp.Task.SourceConfig.FullMigrateConf.DataDir)
+	s.Equal(converterDataDir, *convertResp.Task.SourceConfig.FullMigrateConf.DataDir)
 	taskConfigFile2 := convertResp.TaskConfigFile
 	s.Equal(taskConfigFile2, taskConfigFile)
+
+	// Replacing credentials for the same endpoint/path must not be mistaken
+	// for an unchanged redacted URL and restore the previous credentials.
+	storedTask := converterTask
+	storedFull := converterFull
+	storedDataDir := "s3://bucket/dump?access-key=old-ak&secret-access-key=old-sk"
+	storedFull.DataDir = &storedDataDir
+	storedTask.SourceConfig.FullMigrateConf = &storedFull
+	restoredTask := restoreTaskCredentials(convertResp.Task, storedTask)
+	s.Equal(converterDataDir, *restoredTask.SourceConfig.FullMigrateConf.DataDir)
+	s.Equal(storedDataDir, *storedTask.SourceConfig.FullMigrateConf.DataDir)
 
 	s.testSourceOperationWithTask(&source1, &task, s1)
 

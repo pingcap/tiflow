@@ -843,7 +843,10 @@ func (s *Server) DMAPIConvertTask(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
-	c.IndentedJSON(http.StatusOK, openapi.ConverterTaskResponse{Task: redactTaskDataDir(*task), TaskConfigFile: taskCfg.String()})
+	// The converter formats caller-supplied configuration, rather than reading
+	// stored task credentials. The YAML editor submits the returned Task, so
+	// both representations must preserve credentials explicitly supplied by it.
+	c.IndentedJSON(http.StatusOK, openapi.ConverterTaskResponse{Task: *task, TaskConfigFile: taskCfg.String()})
 }
 
 // DMAPIImportTaskTemplate create task_config_template url is: (POST /api/v1/tasks/templates/import).
