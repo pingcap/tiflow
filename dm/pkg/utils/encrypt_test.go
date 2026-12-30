@@ -14,8 +14,6 @@
 package utils
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
 	"testing"
@@ -108,12 +106,8 @@ func TestDecryptIfEncrypted(t *testing.T) {
 	}
 
 	const password = "legacy password"
-	block, err := aes.NewCipher(key)
+	legacy, err := encrypt.EncryptLegacy([]byte(password))
 	require.NoError(t, err)
-	iv := make([]byte, aes.BlockSize)
-	legacy := append(iv, '@')
-	legacy = append(legacy, password...)
-	cipher.NewCFBEncrypter(block, iv).XORKeyStream(legacy[len(iv)+1:], []byte(password))
 	encoded := base64.StdEncoding.EncodeToString(legacy)
 	got, err := DecryptIfEncrypted(encoded)
 	require.NoError(t, err)
