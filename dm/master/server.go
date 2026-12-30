@@ -2692,6 +2692,16 @@ func (s *Server) HandleError(ctx context.Context, req *pb.HandleErrorRequest) (*
 		sources = taskSources
 	}
 
+	workerReq := workerrpc.Request{
+		Type: workerrpc.CmdHandleError,
+		HandleError: &pb.HandleWorkerErrorRequest{
+			Op:        req.Op,
+			Task:      req.Task,
+			BinlogPos: req.BinlogPos,
+			Sqls:      req.Sqls,
+		},
+	}
+
 	workerRespCh := make(chan *pb.CommonWorkerResponse, len(sources))
 	var wg sync.WaitGroup
 	for _, source := range sources {
@@ -2702,15 +2712,6 @@ func (s *Server) HandleError(ctx context.Context, req *pb.HandleErrorRequest) (*
 			if worker == nil {
 				workerRespCh <- errorCommonWorkerResponse(fmt.Sprintf("source %s relevant worker-client not found", source), source, "")
 				return
-			}
-			workerReq := workerrpc.Request{
-				Type: workerrpc.CmdHandleError,
-				HandleError: &pb.HandleWorkerErrorRequest{
-					Op:        req.Op,
-					Task:      req.Task,
-					BinlogPos: req.BinlogPos,
-					Sqls:      req.Sqls,
-				},
 			}
 			var workerResp *pb.CommonWorkerResponse
 			resp, err := worker.SendRequest(ctx, &workerReq, s.cfg.RPCTimeout)
