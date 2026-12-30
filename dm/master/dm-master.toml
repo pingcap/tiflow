@@ -42,5 +42,9 @@ rpc-timeout = "30s"
 rpc-rate-burst = 40
 rpc-rate-limit = 10.0
 
-# openapi feature
+# Enable the legacy gRPC gateway (/apis/), OpenAPI (/api/v1/), and Dashboard.
+# Default false now also disables /apis/; legacy HTTP clients, including
+# sync-diff-inspector's dm-addr mode, require true after upgrading.
+# This does not disable native gRPC, /status, /debug/, or /metrics.
+# See dm/docs/openapi-upgrade.md for migration and access-control considerations.
 openapi = false

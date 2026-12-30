@@ -18,11 +18,46 @@ function prepare_data() {
 	done
 }
 
+# Exercise the actual registered routes with the default and explicit false
+# settings. The normal run below then checks the same gateway with OpenAPI on.
+function test_openapi_disabled() {
+	local setting=$1
+	local config="$WORK_DIR/dm-master-$setting.toml"
+	sed '/^openapi = /d' "$cur/conf/dm-master.toml" >"$config"
+	if [ "$setting" = false ]; then
+		echo 'openapi = false' >>"$config"
+	fi
+
+	run_dm_master "$WORK_DIR/master-$setting" "$MASTER_PORT" "$config"
+	# The native gRPC API and operational HTTP endpoints must remain available.
+	check_rpc_alive $cur/../bin/check_master_online 127.0.0.1:$MASTER_PORT
+	curl -fsS "127.0.0.1:$MASTER_PORT/status" >"$WORK_DIR/status-$setting.log"
+	curl -fsS "127.0.0.1:$MASTER_PORT/debug/pprof/" >"$WORK_DIR/debug-$setting.log"
+
+	local status
+	status=$(curl -sS -o "$WORK_DIR/gateway-$setting.log" -w '%{http_code}' \
+		"127.0.0.1:$MASTER_PORT/apis/${API_VERSION}/members")
+	if [ "$status" != 404 ]; then
+		echo "expected HTTP 404 with openapi=$setting, got $status"
+		cat "$WORK_DIR/gateway-$setting.log"
+		exit 1
+	fi
+
+	kill_dm_master
+	check_port_offline "$MASTER_PORT" 20
+}
+
 function run() {
 	prepare_data
 
 	run_dm_master $WORK_DIR/master $MASTER_PORT $cur/conf/dm-master.toml
 	check_rpc_alive $cur/../bin/check_master_online 127.0.0.1:$MASTER_PORT
+	# With OpenAPI enabled, require a real successful gateway response, not
+	# just an HTTP listener (or a 404 page).
+	check_http_alive "127.0.0.1:$MASTER_PORT/apis/${API_VERSION}/members" '"result": true' 20
+	curl -fsS "127.0.0.1:$MASTER_PORT/apis/${API_VERSION}/members" >"$WORK_DIR/gateway-enabled.log"
+	jq -e '.result == true and (.members | type == "array" and length > 0)' \
+		"$WORK_DIR/gateway-enabled.log" >/dev/null
 	run_dm_worker $WORK_DIR/worker1 $WORKER1_PORT $cur/conf/dm-worker1.toml
 	check_rpc_alive $cur/../bin/check_worker_online 127.0.0.1:$WORKER1_PORT
 	# operate mysql config to worker
@@ -101,6 +136,8 @@ function run() {
 cleanup_data http_apis
 cleanup_process
 
+test_openapi_disabled default
+test_openapi_disabled false
 run $*
 
 cleanup_process

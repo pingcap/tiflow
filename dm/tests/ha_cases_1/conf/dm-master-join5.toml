@@ -1,4 +1,6 @@
 # Master Configuration.
+# This case exercises the legacy HTTP gateway.
+openapi = true
 name = "master5"
 master-addr = ":8661"
 advertise-addr = "127.0.0.1:8661"

@@ -258,13 +258,21 @@ function run() {
 	run_sql "truncate table incremental_mode.t1;" $MYSQL_PORT1 $MYSQL_PASSWORD1
 
 	sleep 2
-	curl -X GET 127.0.0.1:$MASTER_PORT/apis/${API_VERSION}/status/test >$WORK_DIR/status.log
-	SYNCER_BINLOG=$(cat $WORK_DIR/status.log | sed 's/.*mysql-replica-01.*\"syncerBinlog\":\"\(.*\)\",\"syncerBinlogGtid.*mysql-replica-02.*/\1/g')
-	MASTER_BINLOG=$(cat $WORK_DIR/status.log | sed 's/.*mysql-replica-01.*\"masterBinlog\":\"\(.*\)\",\"masterBinlogGtid.*mysql-replica-02.*/\1/g')
-
-	if [ "$MASTER_BINLOG" != "$SYNCER_BINLOG" ]; then
-		echo "master binlog is not equal to syncer binlog"
-		cat $WORK_DIR/status.log
+	# Reject HTTP errors and missing/invalid status fields instead of comparing
+	# two unchanged error pages after a failed sed match.
+	curl -fsS "127.0.0.1:$MASTER_PORT/apis/${API_VERSION}/status/test" >"$WORK_DIR/status.log"
+	if ! jq -e --arg source "$SOURCE_ID1" --arg task "$TASK_NAME" '
+		select(.result == true) |
+		[.sources[] |
+			select(.result == true and .sourceStatus.source == $source) |
+			.subTaskStatus[] | select(.name == $task) | .sync] |
+		length == 1 and all(.[];
+			(.syncerBinlog | type == "string" and length > 0) and
+			(.masterBinlog | type == "string" and length > 0) and
+			.syncerBinlog == .masterBinlog)
+	' "$WORK_DIR/status.log" >/dev/null; then
+		echo "missing binlog status or master binlog is not equal to syncer binlog"
+		cat "$WORK_DIR/status.log"
 		exit 1
 	fi
 
