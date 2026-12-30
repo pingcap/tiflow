@@ -1598,7 +1598,7 @@ var tiCtx = mock.NewContext()
 
 func showCreateTable(t *testing.T, ti *timodel.TableInfo) string {
 	result := bytes.NewBuffer(make([]byte, 0, 512))
-	err := executor.ConstructResultOfShowCreateTable(tiCtx, ti, autoid.Allocators{}, result)
+	err := executor.ConstructResultOfShowCreateTable(tiCtx, ast.CIStr{}, ti, autoid.Allocators{}, result)
 	require.NoError(t, err)
 	return result.String()
 }
