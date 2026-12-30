@@ -135,11 +135,12 @@ func TestAllTables(t *testing.T) {
 	require.Nil(t, err)
 	require.Len(t, tableInfos, 2)
 	tableName := tableInfos[1].TableName
-	require.Equal(t, model.TableName{
+	expectedTableName := model.TableName{
 		Schema:  "test",
 		Table:   "t1",
-		TableID: 116,
-	}, tableName)
+		TableID: job.BinlogInfo.TableInfo.ID,
+	}
+	require.Equal(t, expectedTableName, tableName)
 	// add ineligible table
 	job = helper.DDL2Job("create table test.t2(id int)")
 	require.Nil(t, schema.HandleDDLJob(job))
@@ -147,11 +148,7 @@ func TestAllTables(t *testing.T) {
 	require.Nil(t, err)
 	require.Len(t, tableInfos, 2)
 	tableName = tableInfos[1].TableName
-	require.Equal(t, model.TableName{
-		Schema:  "test",
-		Table:   "t1",
-		TableID: 116,
-	}, tableName)
+	require.Equal(t, expectedTableName, tableName)
 }
 
 func TestIsIneligibleTableID(t *testing.T) {
