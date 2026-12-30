@@ -300,7 +300,17 @@ func createChecksumIterator(
 	if !ok {
 		return nil, 0, errors.New("source does not support global-checksum mode")
 	}
-	return checksumSrc.GetGlobalChecksumIterator(ctx, tableIndex, startRange)
+	iter, chunkCount, err := checksumSrc.GetGlobalChecksumIterator(ctx, tableIndex, startRange)
+	if err != nil {
+		return nil, 0, err
+	}
+	if restartable, ok := iter.(splitter.RestartableIterator); ok && restartable.Restarted() {
+		// The whole table is read again, so drop the totals of the saved part.
+		st.Count = 0
+		st.Checksum = 0
+		st.LastRange = nil
+	}
+	return iter, chunkCount, nil
 }
 
 // createChecksumIterators builds chunk iterators for both sources.

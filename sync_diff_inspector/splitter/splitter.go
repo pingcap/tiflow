@@ -34,6 +34,12 @@ type ChunkIterator interface {
 	Close()
 }
 
+// RestartableIterator is a chunk iterator that can drop its checkpoint and
+// split the table again from the beginning.
+type RestartableIterator interface {
+	Restarted() bool
+}
+
 // RangeInfo represents the unit of a process chunk.
 // It's the only entrance of checkpoint.
 type RangeInfo struct {
@@ -42,6 +48,10 @@ type RangeInfo struct {
 	IndexID int64 `json:"index-id"`
 
 	ProgressID string `json:"progress-id"`
+
+	// TableRestarted marks the first chunk of a table whose checkpoint was
+	// dropped, so results saved for the table must be cleared.
+	TableRestarted bool `json:"-"`
 }
 
 // GetTableIndex returns the index of table diffs.

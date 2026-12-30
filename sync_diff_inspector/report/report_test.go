@@ -569,3 +569,29 @@ func TestLoadReportRecomputesResultFromSerializedTableResults(t *testing.T) {
 	require.Nil(t, resumed.TableResults["test"]["tbl"].MeetError)
 	require.False(t, resumed.TableResults["test"]["tbl"].DataEqual)
 }
+
+func TestResetTableDataCheckResult(t *testing.T) {
+	report := NewReport(task)
+	report.Init([]*common.TableDiff{
+		{Schema: "test", Table: "restarted"},
+		{Schema: "test", Table: "other"},
+	}, nil, nil)
+	id := &chunk.CID{BucketIndexLeft: 1, BucketIndexRight: 1, ChunkCnt: 1}
+	report.SetTableDataCheckResult("test", "restarted", false, 2, 3, 10, 11, id)
+	report.SetTableMeetError("test", "restarted", errors.New("query failed"))
+
+	report.ResetTableDataCheckResult("test", "restarted")
+
+	result := report.TableResults["test"]["restarted"]
+	require.True(t, result.DataEqual)
+	require.NoError(t, result.MeetError)
+	require.Empty(t, result.ChunkMap)
+	require.Zero(t, result.UpCount)
+	require.Zero(t, result.DownCount)
+	require.Equal(t, Pass, report.Result)
+
+	// Another table's failure still counts.
+	report.SetTableDataCheckResult("test", "other", false, 1, 0, 1, 0, id)
+	report.ResetTableDataCheckResult("test", "restarted")
+	require.Equal(t, Fail, report.Result)
+}

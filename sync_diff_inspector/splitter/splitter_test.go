@@ -572,6 +572,7 @@ func TestLimitSpliterMismatchedCheckpoint(t *testing.T) {
 		iter, err := NewLimitIteratorWithCheckpoint(ctx, "", tableDiff, db, newCheckpoint(true))
 		require.NoError(t, err)
 		require.Equal(t, 1, iter.Len())
+		require.True(t, iter.Restarted())
 
 		expected := []string{
 			"(`a` < ?) OR (`a` = ? AND `b` <= ?)",
@@ -582,7 +583,8 @@ func TestLimitSpliterMismatchedCheckpoint(t *testing.T) {
 			c, err := iter.Next()
 			require.NoError(t, err)
 			require.NotNil(t, c)
-			require.Equal(t, i, c.Index.BucketIndexLeft)
+			// IDs go on after the saved chunk, which was bucket 1.
+			require.Equal(t, i+2, c.Index.BucketIndexLeft)
 			chunkStr, _ := c.ToString("")
 			require.Equal(t, where, chunkStr)
 		}
@@ -598,6 +600,7 @@ func TestLimitSpliterMismatchedCheckpoint(t *testing.T) {
 
 		iter, err := NewLimitIteratorWithCheckpoint(ctx, "", tableDiff, db, newCheckpoint(false))
 		require.NoError(t, err)
+		require.False(t, iter.Restarted())
 		c, err := iter.Next()
 		require.NoError(t, err)
 		require.Nil(t, c)
