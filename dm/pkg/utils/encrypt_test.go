@@ -68,26 +68,29 @@ func TestEncrypt(t *testing.T) {
 	require.Equal(t, base64Str, DecryptOrPlaintext(base64Str))
 }
 
-func TestEncryptIfInitialized(t *testing.T) {
+func TestEncryptLegacyIfInitialized(t *testing.T) {
 	t.Cleanup(func() {
 		encrypt.InitCipher(nil)
 	})
 	const password = "abc@123"
 	encrypt.InitCipher(nil)
-	got, err := EncryptIfInitialized(password)
+	got, err := EncryptLegacyIfInitialized(password)
 	require.NoError(t, err)
 	require.Equal(t, password, got)
 
 	encrypt.InitCipher(make([]byte, 32))
-	got, err = EncryptIfInitialized(password)
+	got, err = EncryptLegacyIfInitialized(password)
 	require.NoError(t, err)
 	require.NotEqual(t, password, got)
+	decoded, err := base64.StdEncoding.DecodeString(got)
+	require.NoError(t, err)
+	require.False(t, encrypt.HasAEADPrefix(decoded))
 	plaintext, err := DecryptIfEncrypted(got)
 	require.NoError(t, err)
 	require.Equal(t, password, plaintext)
 
 	encrypt.InitCipher([]byte("invalid"))
-	got, err = EncryptIfInitialized(password)
+	got, err = EncryptLegacyIfInitialized(password)
 	require.Error(t, err)
 	require.Empty(t, got)
 }

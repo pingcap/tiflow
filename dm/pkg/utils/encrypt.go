@@ -30,14 +30,6 @@ func Encrypt(plaintext string) (string, error) {
 	return base64.StdEncoding.EncodeToString(ciphertext), nil
 }
 
-// EncryptIfInitialized preserves plaintext only when no key is configured.
-func EncryptIfInitialized(plaintext string) (string, error) {
-	if !encrypt.IsInitialized() {
-		return plaintext, nil
-	}
-	return Encrypt(plaintext)
-}
-
 // EncryptLegacyIfInitialized encodes downgrade passwords for older DM versions when a key is configured.
 func EncryptLegacyIfInitialized(plaintext string) (string, error) {
 	if !encrypt.IsInitialized() {
