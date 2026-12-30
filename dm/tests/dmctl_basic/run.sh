@@ -491,7 +491,7 @@ function run() {
 	echo "encrypt value: $val"
 	ciphertext_len=$(echo $val | awk '{print length($0)}')
 	expected_ciphertext_len=68
-	if [ -f "$cur/../bin/dm-master.test.previous" ] && cmp -s "$cur/../bin/dm-master.test" "$cur/../bin/dm-master.test.previous"; then
+	if [ -f "$PWD/bin/dm-master.test.previous" ] && cmp -s "$PWD/bin/dm-master.test" "$PWD/bin/dm-master.test.previous"; then
 		expected_ciphertext_len=28
 	fi
 	if [ "$ciphertext_len" -ne "$expected_ciphertext_len" ]; then
