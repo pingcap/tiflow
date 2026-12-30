@@ -25,8 +25,10 @@ import (
 	"github.com/pingcap/tiflow/dm/pb"
 	"github.com/pingcap/tiflow/dm/pkg/binlog"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
+	tcontext "github.com/pingcap/tiflow/dm/pkg/context"
 	"github.com/pingcap/tiflow/dm/syncer/binlogstream"
 	"github.com/pingcap/tiflow/dm/syncer/dbconn"
+	"github.com/pingcap/tiflow/dm/syncer/metrics"
 	bf "github.com/pingcap/tiflow/pkg/binlog-filter"
 	"github.com/stretchr/testify/require"
 )
@@ -219,4 +221,52 @@ func TestHandleError(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, skipReasonBinlogFilter, skipReason)
 	require.NoError(t, mockDB.ExpectationsWereMet())
+}
+
+func TestHandleErrorDeferredSQLFilter(t *testing.T) {
+	t.Parallel()
+
+	const submitted = "\t ALTER TABLE db.t ADD CONSTRAINT fk FOREIGN KEY (x) REFERENCES db.p (x) \r\n"
+	const restored = "ALTER TABLE `db`.`t` ADD CONSTRAINT `fk` FOREIGN KEY (`x`) REFERENCES `db`.`p` (`x`)"
+	tctx := tcontext.Background()
+	controller := binlogstream.NewStreamerController4Test(nil, &MockStreamer{events: []*replication.BinlogEvent{{
+		Header: &replication.EventHeader{EventType: replication.QUERY_EVENT, LogPos: 104, EventSize: 100},
+		Event:  &replication.QueryEvent{Query: []byte("BEGIN")},
+	}}})
+	req := &pb.HandleWorkerErrorRequest{Op: pb.ErrorOp_Inject, BinlogPos: "(, 4)", Sqls: []string{submitted}}
+	require.NoError(t, controller.Set(req, []*replication.BinlogEvent{{
+		Header: &replication.EventHeader{EventType: replication.QUERY_EVENT},
+		Event:  &replication.QueryEvent{Schema: []byte("db"), Query: []byte(restored)},
+	}}))
+	ev, op, err := controller.GetEvent(tctx)
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorOp_Inject, op)
+	require.Equal(t, submitted, controller.LastOriginSQL())
+
+	binlogFilter, err := bf.NewBinlogEvent(false, []*bf.BinlogEventRule{{
+		SchemaPattern: "*",
+		SQLPattern:    []string{`^ ALTER TABLE db\.t ADD CONSTRAINT .* \z`},
+		Action:        bf.Ignore,
+	}})
+	require.NoError(t, err)
+	skipped := false
+	worker := &DDLWorker{
+		logger:                  tctx.L(),
+		metricsProxies:          metrics.DefaultMetricsProxies.CacheForOneTask(t.Name(), "worker", "source"),
+		foreignKeyChecksEnabled: true,
+		binlogFilter:            binlogFilter,
+		recordSkipSQLsLocation: func(*eventContext) error {
+			skipped = true
+			return nil
+		},
+	}
+	query := ev.Event.(*replication.QueryEvent)
+	ec := eventContext{tctx: tctx, header: ev.Header}
+	require.ErrorContains(t, worker.HandleQueryEvent(query, ec, string(query.Query)), "foreign_key_checks=1")
+	require.False(t, skipped)
+
+	// The deferred filter must trim control characters but keep both spaces.
+	ec.filterSQL = controller.LastOriginSQL()
+	require.NoError(t, worker.HandleQueryEvent(query, ec, string(query.Query)))
+	require.True(t, skipped)
 }

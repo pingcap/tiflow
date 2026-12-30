@@ -245,7 +245,7 @@ func (m *streamModifier) getEventFromFrontOp() (*replication.BinlogEvent, string
 	event := events[idx]
 	var originSQL string
 	if idx < len(front.originReq.Sqls) {
-		originSQL = strings.TrimSpace(front.originReq.Sqls[idx])
+		originSQL = front.originReq.Sqls[idx]
 	}
 	m.nextEventInOp++
 	return event, originSQL, op

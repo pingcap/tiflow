@@ -51,11 +51,7 @@ func (s *Syncer) skipQueryEvent(qec *queryEventContext, ddlInfo *ddlInfo) (bool,
 			s.tctx.L().Debug("skip event by balist")
 			return true, nil
 		}
-		filterSQL := qec.originSQL
-		if qec.eventContext != nil && qec.filterSQL != "" {
-			filterSQL = qec.filterSQL
-		}
-		needSkip, err := s.skipByFilter(table, et, filterSQL)
+		needSkip, err := s.skipByFilter(table, et, qec.sqlForFilter())
 		if err != nil {
 			return needSkip, err
 		}
