@@ -2981,3 +2981,53 @@ func TestGetCfgDoesNotWipeSourceTLS(t *testing.T) {
 	require.Equal(t, []byte("cert"), live.From.Security.SSLCertBytes)
 	require.Equal(t, []byte("key"), live.From.Security.SSLKeyBytes)
 }
+
+func TestMasterHandleError(t *testing.T) {
+	integration.BeforeTestExternal(t)
+	fixture := &testMasterSuite{}
+	fixture.SetT(t)
+	fixture.SetupTest()
+	defer fixture.TearDownTest()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+	sources, workers := defaultWorkerSource()
+	ctrl := gomock.NewController(t)
+	clients := make(map[string]workerrpc.Client)
+	mocks := make([]*pbmock.MockWorkerClient, len(workers))
+	for i, worker := range workers {
+		mocks[i] = pbmock.NewMockWorkerClient(ctrl)
+		clients[worker] = newMockRPCClient(mocks[i])
+	}
+	sched, _ := fixture.testMockScheduler(ctx, &wg, sources, workers, "", clients)
+	defer sched.Close()
+	server := &Server{cfg: NewConfig(), scheduler: sched}
+	server.leader.Store(oneselfLeader)
+	require.NoError(t, sched.AddSubTasks(false, pb.Stage_Running,
+		config.SubTaskConfig{Name: "task", SourceID: sources[0]},
+		config.SubTaskConfig{Name: "task", SourceID: sources[1]}))
+
+	req := &pb.HandleErrorRequest{Task: "task", Sources: []string{sources[0], "other"}, Op: pb.ErrorOp_List}
+	resp, err := server.HandleError(ctx, req)
+	require.NoError(t, err)
+	require.False(t, resp.Result)
+	require.Contains(t, resp.Msg, "source other not found in task task")
+
+	for i := range sources {
+		mocks[i].EXPECT().HandleError(gomock.Any(), &pb.HandleWorkerErrorRequest{
+			Task: req.Task, Op: req.Op,
+		}).Return(&pb.CommonWorkerResponse{Result: true}, nil)
+	}
+	req.Sources = nil
+	resp, err = server.HandleError(ctx, req)
+	require.NoError(t, err)
+	require.True(t, resp.Result, resp.Msg)
+	require.Len(t, resp.Sources, len(sources))
+	for _, result := range resp.Sources {
+		require.True(t, result.Result, result.Msg)
+	}
+}

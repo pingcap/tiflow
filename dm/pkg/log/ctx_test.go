@@ -15,11 +15,18 @@ package log
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"fmt"
+	"net"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 )
 
 func TestLogCtxBasics(t *testing.T) {
@@ -54,4 +61,47 @@ func TestLogCtxTooManyFields(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		require.Equal(t, fields[i], getZapFieldsFromCtx(ctxs[i]), "failed, index = %d", i)
 	}
+}
+
+func TestWithPeer(t *testing.T) {
+	core, logs := observer.New(zap.InfoLevel)
+	oldLogger := appLogger
+	appLogger = Logger{zap.New(core)}
+	t.Cleanup(func() {
+		appLogger = oldLogger
+	})
+
+	addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 12345}
+	verifiedCtx := peer.NewContext(t.Context(), &peer.Peer{
+		Addr: addr,
+		AuthInfo: credentials.TLSInfo{
+			State: tls.ConnectionState{
+				VerifiedChains: [][]*x509.Certificate{
+					{{Subject: pkix.Name{CommonName: "dm-client"}}},
+				},
+			},
+		},
+	})
+	WithPeer(verifiedCtx).Info("verified")
+
+	unverifiedCtx := peer.NewContext(t.Context(), &peer.Peer{
+		Addr:     addr,
+		AuthInfo: credentials.TLSInfo{},
+	})
+	WithPeer(unverifiedCtx).Info("unverified")
+
+	WithPeer(t.Context()).Info("no-peer")
+
+	entries := logs.All()
+	require.Len(t, entries, 3)
+
+	verifiedFields := entries[0].ContextMap()
+	require.Equal(t, "127.0.0.1:12345", verifiedFields["peer"])
+	require.Equal(t, "dm-client", verifiedFields["client_cn"])
+
+	unverifiedFields := entries[1].ContextMap()
+	require.Equal(t, "127.0.0.1:12345", unverifiedFields["peer"])
+	require.NotContains(t, unverifiedFields, "client_cn")
+
+	require.Empty(t, entries[2].ContextMap())
 }

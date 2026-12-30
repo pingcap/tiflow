@@ -2405,6 +2405,7 @@ func (s *Syncer) Run(ctx context.Context) (err error) {
 			safeMode:            s.safeMode.Enable(),
 			startTime:           startTime,
 			shardingReSyncCh:    &shardingReSyncCh,
+			filterSQL:           s.streamerController.LastOriginSQL(),
 		}
 
 		var originSQL string // show origin sql when error, only ddl now
@@ -2582,6 +2583,7 @@ type eventContext struct {
 	safeMode         bool
 	startTime        time.Time
 	shardingReSyncCh *chan *ShardingReSync
+	filterSQL        string
 }
 
 // TODO: Further split into smaller functions and group common arguments into a context struct.

@@ -41,6 +41,7 @@ import (
 	"go.uber.org/atomic"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 )
 
 var (
@@ -226,8 +227,11 @@ func (s *Server) Start() error {
 
 		httpL := m.Match(cmux.HTTP1Fast())
 
-		// NOTE: don't need to set tls config, because rootLis already use tls
-		s.svr = grpc.NewServer()
+		var opts []grpc.ServerOption
+		if tlsConfig != nil {
+			opts = append(opts, grpc.Creds(muxTLSCredentials{credentials.NewTLS(tlsConfig)}))
+		}
+		s.svr = grpc.NewServer(opts...)
 		pb.RegisterWorkerServer(s.svr, s)
 
 		grpcExitCh := make(chan struct{}, 1)
@@ -976,9 +980,30 @@ func getMinLocForSubTask(ctx context.Context, subTaskCfg config.SubTaskConfig) (
 	return &location, nil
 }
 
+// cmux reads the HTTP/2 preface through the TLS listener before gRPC sees
+// the connection. Expose that handshake to gRPC without negotiating TLS twice.
+type muxTLSCredentials struct {
+	credentials.TransportCredentials
+}
+
+func (muxTLSCredentials) ServerHandshake(conn net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	muxConn, ok := conn.(*cmux.MuxConn)
+	if !ok {
+		return nil, nil, errors.New("expected cmux connection")
+	}
+	tlsConn, ok := muxConn.Conn.(*tls.Conn)
+	if !ok {
+		return nil, nil, errors.New("expected TLS connection")
+	}
+	return conn, credentials.TLSInfo{
+		State:          tlsConn.ConnectionState(),
+		CommonAuthInfo: credentials.CommonAuthInfo{SecurityLevel: credentials.PrivacyAndIntegrity},
+	}, nil
+}
+
 // HandleError handle error.
 func (s *Server) HandleError(ctx context.Context, req *pb.HandleWorkerErrorRequest) (*pb.CommonWorkerResponse, error) {
-	log.L().Info("", zap.String("request", "HandleError"), zap.Stringer("payload", req))
+	log.WithPeer(ctx).Info("", zap.String("request", "HandleError"), zap.Stringer("payload", req))
 
 	w := s.getSourceWorker(true)
 	if w == nil {

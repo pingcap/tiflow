@@ -15,6 +15,7 @@ package worker
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
 	"net/http"
 	"net/url"
@@ -23,11 +24,14 @@ import (
 	"time"
 
 	"github.com/go-mysql-org/go-mysql/mysql"
+	"github.com/golang/mock/gomock"
 	"github.com/pingcap/check"
 	"github.com/pingcap/errors"
 	"github.com/pingcap/failpoint"
+	"github.com/pingcap/tidb/pkg/util"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/pb"
+	"github.com/pingcap/tiflow/dm/pbmock"
 	"github.com/pingcap/tiflow/dm/pkg/binlog"
 	"github.com/pingcap/tiflow/dm/pkg/gtid"
 	"github.com/pingcap/tiflow/dm/pkg/ha"
@@ -36,12 +40,15 @@ import (
 	"github.com/pingcap/tiflow/dm/pkg/utils"
 	"github.com/pingcap/tiflow/dm/relay"
 	"github.com/pingcap/tiflow/dm/unit"
+	"github.com/soheilhy/cmux"
 	"github.com/stretchr/testify/require"
 	"github.com/tikv/pd/pkg/utils/tempurl"
 	v3rpc "go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.etcd.io/etcd/server/v3/embed"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 )
 
 // do not forget to update this path if the file removed/renamed.
@@ -847,4 +854,39 @@ func loadSourceConfigWithoutPassword2(t *testing.T) *config.SourceConfig {
 	require.NoError(t, err)
 	sourceCfg.From.Password = "" // no password set
 	return sourceCfg
+}
+
+func TestHandleErrorTLSPeer(t *testing.T) {
+	const dir = "../master/tls_for_test/"
+	cfg, err := util.NewTLSConfig(util.WithCAPath(dir+"ca.pem"),
+		util.WithCertAndKeyPath(dir+"dm.pem", dir+"dm.key"), util.WithVerifyCommonName([]string{"dm"}))
+	require.NoError(t, err)
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
+	require.NoError(t, err)
+	defer listener.Close()
+	mux := cmux.New(listener)
+	grpcListener := mux.MatchWithWriters(cmux.HTTP2MatchHeaderFieldSendSettings("content-type", "application/grpc"))
+	server := grpc.NewServer(grpc.Creds(muxTLSCredentials{credentials.NewTLS(cfg)}))
+	defer server.Stop()
+	worker := pbmock.NewMockWorkerServer(gomock.NewController(t))
+	worker.EXPECT().HandleError(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, _ *pb.HandleWorkerErrorRequest) (*pb.CommonWorkerResponse, error) {
+			p, _ := peer.FromContext(ctx)
+			info, ok := p.AuthInfo.(credentials.TLSInfo)
+			if !ok || len(info.State.VerifiedChains) == 0 {
+				return nil, errors.New("missing verified TLS peer")
+			}
+			return &pb.CommonWorkerResponse{Msg: info.State.VerifiedChains[0][0].Subject.CommonName}, nil
+		})
+	pb.RegisterWorkerServer(server, worker)
+	go server.Serve(grpcListener)
+	go mux.Serve()
+	client, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
+	require.NoError(t, err)
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	resp, err := pb.NewWorkerClient(client).HandleError(ctx, &pb.HandleWorkerErrorRequest{})
+	require.NoError(t, err)
+	require.Equal(t, "dm", resp.Msg)
 }

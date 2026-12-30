@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -2670,16 +2671,25 @@ func (s *Server) HandleError(ctx context.Context, req *pb.HandleErrorRequest) (*
 		return resp2, err2
 	}
 
+	taskSources := s.getTaskSourceNameList(req.Task)
+	if len(taskSources) == 0 {
+		return &pb.HandleErrorResponse{
+			Result: false,
+			Msg:    fmt.Sprintf("task %s has no source or not exist, please check the task name and status", req.Task),
+		}, nil
+	}
+
 	sources := req.Sources
-	if len(sources) == 0 {
-		sources = s.getTaskSourceNameList(req.Task)
-		log.L().Info(fmt.Sprintf("sources: %s", sources))
-		if len(sources) == 0 {
+	for _, source := range sources {
+		if !slices.Contains(taskSources, source) {
 			return &pb.HandleErrorResponse{
 				Result: false,
-				Msg:    fmt.Sprintf("task %s has no source or not exist, please check the task name and status", req.Task),
+				Msg:    fmt.Sprintf("source %s not found in task %s", source, req.Task),
 			}, nil
 		}
+	}
+	if len(sources) == 0 {
+		sources = taskSources
 	}
 
 	workerReq := workerrpc.Request{
@@ -2815,7 +2825,7 @@ func (s *Server) sharedLogic(ctx context.Context, req interface{}, respPointer i
 	fullMethodName := runtime.FuncForPC(pc).Name()
 	methodName := fullMethodName[strings.LastIndexByte(fullMethodName, '.')+1:]
 
-	log.L().Info("", zap.Any("payload", req), zap.String("request", methodName))
+	log.WithPeer(ctx).Info("", zap.Any("payload", req), zap.String("request", methodName))
 
 	// origin code:
 	//  isLeader, needForward := s.isLeaderAndNeedForward()

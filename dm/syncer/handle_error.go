@@ -17,10 +17,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/go-mysql-org/go-mysql/replication"
 	"github.com/pingcap/tidb/pkg/parser"
 	"github.com/pingcap/tidb/pkg/parser/ast"
+	"github.com/pingcap/tidb/pkg/parser/format"
+	"github.com/pingcap/tidb/pkg/util/filter"
 	"github.com/pingcap/tiflow/dm/pb"
 	"github.com/pingcap/tiflow/dm/pkg/binlog"
 	parserpkg "github.com/pingcap/tiflow/dm/pkg/parser"
@@ -98,24 +101,49 @@ func (s *Syncer) genEvents(ctx context.Context, sqls []string) ([]*replication.B
 		}
 
 		switch node.(type) {
+		case *ast.DropDatabaseStmt:
+			return nil, terror.ErrSyncerEvent.New("DROP DATABASE is not allowed in handle-error")
 		case ast.DDLNode:
 			tables, err := parserpkg.FetchDDLTables("", node, s.SourceTableNamesFlavor)
 			if err != nil {
 				return nil, err
 			}
 			if len(tables) == 0 {
-				// e.g. `CREATE DATABASE` has no table to operate on, and the
+				// e.g. `UNLOCK TABLES` has no table to operate on, and the
 				// injected event needs a schema.
 				return nil, terror.Annotatef(
 					terror.ErrSyncerUnitInjectDDLWithoutSchema.New("injected DDL has no table"),
 					"sql %s", sql)
 			}
 
-			schema := tables[0].Schema
-			if len(schema) == 0 {
-				return nil, terror.ErrSyncerUnitInjectDDLWithoutSchema.Generate(sql)
+			for _, table := range tables {
+				if table.Schema == "" {
+					return nil, terror.ErrSyncerUnitInjectDDLWithoutSchema.Generate(sql)
+				}
+				if filter.IsSystemSchema(strings.ToLower(table.Schema)) {
+					return nil, terror.ErrSyncerEvent.Generatef("system schema %s is not allowed in handle-error", table.Schema)
+				}
+				checkTable := table
+				if s.onlineDDL != nil {
+					checkTable = &filter.Table{
+						Schema: table.Schema,
+						Name:   s.onlineDDL.RealName(table.Name),
+					}
+				}
+				if s.baList != nil && s.skipByTable(checkTable) {
+					return nil, terror.ErrSyncerEvent.Generatef("table %s is excluded by the block-allow list", table)
+				}
 			}
-			events = append(events, genQueryEvent([]byte(schema), []byte(sql)))
+
+			// Execute only the parsed DDL and preserve the original SQL for binlog list.
+			var restored strings.Builder
+			if err := node.Restore(&format.RestoreCtx{
+				Flags: format.DefaultRestoreFlags | format.RestoreTiDBSpecialComment | format.RestoreStringWithoutDefaultCharset,
+				In:    &restored,
+			}); err != nil {
+				return nil, terror.ErrRestoreASTNode.Delegate(err)
+			}
+			events = append(events, genQueryEvent([]byte(tables[0].Schema), []byte(restored.String())))
 		default:
 			// TODO: support DML
 			return nil, terror.ErrSyncerEvent.New("only support replace or inject with DDL currently")
