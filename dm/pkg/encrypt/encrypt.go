@@ -160,6 +160,29 @@ func Encrypt(plaintext []byte) ([]byte, error) {
 	return defaultCipher.Encrypt(plaintext)
 }
 
+// EncryptLegacy uses unauthenticated AES-CFB only for downgrade exports to older DM versions.
+func EncryptLegacy(plaintext []byte) ([]byte, error) {
+	c, ok := defaultCipher.(*aesCipher)
+	if !ok {
+		return nil, errors.New(secretKeyNotInitializedError)
+	}
+	block, err := aes.NewCipher(c.secretKey)
+	if err != nil {
+		return nil, terror.ErrEncryptGenCipher.Delegate(err)
+	}
+	iv, err := genIV(aes.BlockSize)
+	if err != nil {
+		return nil, err
+	}
+
+	headerLen := len(iv) + len(ivSep)
+	ciphertext := make([]byte, headerLen+len(plaintext))
+	copy(ciphertext, iv)
+	copy(ciphertext[len(iv):], ivSep)
+	cipher.NewCFBEncrypter(block, iv).XORKeyStream(ciphertext[headerLen:], plaintext)
+	return ciphertext, nil
+}
+
 // Decrypt decrypts ciphertext to plaintext.
 func Decrypt(ciphertext []byte) ([]byte, error) {
 	return defaultCipher.Decrypt(ciphertext)

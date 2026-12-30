@@ -32,6 +32,8 @@ func TestCipher(t *testing.T) {
 	})
 	InitCipher(nil)
 	require.IsType(t, &notInitializedCipher{}, defaultCipher)
+	_, err = EncryptLegacy(nil)
+	require.ErrorContains(t, err, "not initialized")
 
 	InitCipher(key)
 	require.IsType(t, &aesCipher{}, defaultCipher)

@@ -82,7 +82,8 @@ type mysqlInstance struct {
 
 // Checker performs pre-check of data synchronization.
 type Checker struct {
-	closed atomic.Bool
+	closed  atomic.Bool
+	initErr error
 
 	tctx *tcontext.Context
 
@@ -114,8 +115,11 @@ func NewChecker(cfgs []*config.SubTaskConfig, checkingItems map[string]string, e
 	}
 
 	for _, cfg := range cfgs {
-		// we have verified it in SubTaskConfig.Adjust
-		replica, _ := cfg.DecryptedClone()
+		replica, err := cfg.DecryptedClone()
+		if err != nil {
+			c.initErr = err
+			break
+		}
 		c.instances = append(c.instances, &mysqlInstance{
 			cfg: replica,
 		})
@@ -270,6 +274,10 @@ func (c *Checker) getTablePairInfo(ctx context.Context) (info *tablePairInfo, er
 
 // Init implements Unit interface.
 func (c *Checker) Init(ctx context.Context) (err error) {
+	if c.initErr != nil {
+		return c.initErr
+	}
+
 	rollbackHolder := fr.NewRollbackHolder("checker")
 	defer func() {
 		if err != nil {

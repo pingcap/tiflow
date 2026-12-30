@@ -399,7 +399,7 @@ func passwordForDowngrade(password string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return utils.EncryptIfInitialized(plaintext)
+	return utils.EncryptLegacyIfInitialized(plaintext)
 }
 
 // YamlForDowngrade returns YAML format represents of config for downgrade.

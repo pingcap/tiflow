@@ -38,6 +38,18 @@ func EncryptIfInitialized(plaintext string) (string, error) {
 	return Encrypt(plaintext)
 }
 
+// EncryptLegacyIfInitialized encodes downgrade passwords for older DM versions when a key is configured.
+func EncryptLegacyIfInitialized(plaintext string) (string, error) {
+	if !encrypt.IsInitialized() {
+		return plaintext, nil
+	}
+	ciphertext, err := encrypt.EncryptLegacy([]byte(plaintext))
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(ciphertext), nil
+}
+
 // EncryptOrPlaintext tries to encrypt plaintext to base64 encoded ciphertext or return plaintext.
 // dm-master might not set customized key, so we should handle the error and return plaintext directly.
 func EncryptOrPlaintext(plaintext string) string {
