@@ -58,10 +58,6 @@ component_management:
       name: dm
       paths:
         - dm/**
-    - component_id: component_engine
-      name: engine
-      paths:
-        - engine/**
     # more components.
 
 flag_management:
@@ -85,8 +81,4 @@ flag_management:
     - name: dm
       paths:
         - dm/**
-      carryforward: true
-    - name: engine
-      paths:
-        - engine/**
       carryforward: true

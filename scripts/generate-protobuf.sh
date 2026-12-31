@@ -25,12 +25,8 @@ INCLUDE="-I $PROTO_DIR \
 	-I $DM_PROTO_DIR"
 
 PROTOC="$TOOLS_BIN_DIR/protoc"
-GO="$TOOLS_BIN_DIR/protoc-gen-go"
-GO_GRPC="$TOOLS_BIN_DIR/protoc-gen-go-grpc"
 GOGO_FASTER=$TOOLS_BIN_DIR/protoc-gen-gogofaster
 GRPC_GATEWAY=$TOOLS_BIN_DIR/protoc-gen-grpc-gateway
-GRPC_GATEWAY_V2=$TOOLS_BIN_DIR/protoc-gen-grpc-gateway-v2
-OPENAPIV2=tools/bin/protoc-gen-openapiv2
 
 function generate() {
 	local out_dir=$1
@@ -46,7 +42,7 @@ function generate() {
 		--gogofaster_out=$gogo_option:$out_dir $proto_file
 }
 
-for tool in $PROTOC $GO $GO_GRPC $GOGO_FASTER $GRPC_GATEWAY $GRPC_GATEWAY_V2 $OPENAPIV2; do
+for tool in $PROTOC $GOGO_FASTER $GRPC_GATEWAY; do
 	if [ ! -x $tool ]; then
 		echo "$tool does not exist, please run 'make $tool' first."
 		exit 1
@@ -64,17 +60,3 @@ for pb in $(find cdc -name '*.proto'); do
 	# Output generated go files next to protobuf files.
 	generate ./cdc $pb paths="source_relative"
 done
-
-echo "generate enginepb..."
-mkdir -p ./engine/enginepb
-$PROTOC -I. -I"$TOOLS_INCLUDE_DIR" \
-	--plugin=protoc-gen-go="$GO" \
-	--plugin=protoc-gen-go-grpc="$GO_GRPC" \
-	--plugin=protoc-gen-grpc-gateway-v2="$GRPC_GATEWAY_V2" \
-	--plugin=protoc-gen-openapiv2="$OPENAPIV2" \
-	--go_out=. --go_opt=module=github.com/pingcap/tiflow \
-	--go-grpc_out=. --go-grpc_opt=module=github.com/pingcap/tiflow,require_unimplemented_servers=false \
-	--grpc-gateway-v2_out=. --grpc-gateway-v2_opt=module=github.com/pingcap/tiflow \
-	--openapiv2_out=engine/pkg/openapi \
-	--openapiv2_opt=allow_merge=true,merge_file_name="apiv1",omit_enum_default_value=true,json_names_for_fields=false \
-	engine/proto/*.proto
