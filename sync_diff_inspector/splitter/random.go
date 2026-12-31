@@ -35,6 +35,7 @@ import (
 // RandomIterator is used to random iterate a table
 type RandomIterator struct {
 	table     *common.TableDiff
+	indexID   int64
 	chunkSize int64
 	chunks    []*chunk.Range
 	nextChunk uint
@@ -99,6 +100,7 @@ func NewRandomIteratorWithCheckpoint(
 	// It's used to find the index which can match the split fields in RandomIterator.
 	fieldNames := utils.GetColumnNames(fields)
 	indices := dbutil.FindAllIndex(table.Info)
+	var indexID int64
 NEXTINDEX:
 	for _, index := range indices {
 		if index == nil {
@@ -127,7 +129,8 @@ NEXTINDEX:
 			}
 		}
 
-		// Found the index, store column names
+		// Keep the index ID for checkpoint resume and the column names for index hints.
+		indexID = index.ID
 		chunkRange.IndexColumnNames = utils.GetColumnNames(indexColumns)
 		break
 	}
@@ -141,6 +144,7 @@ NEXTINDEX:
 		if c.IsLastChunkForTable() {
 			return &RandomIterator{
 				table:     table,
+				indexID:   indexID,
 				chunkSize: 0,
 				chunks:    nil,
 				nextChunk: 0,
@@ -207,11 +211,17 @@ NEXTINDEX:
 	}
 	return &RandomIterator{
 		table:     table,
+		indexID:   indexID,
 		chunkSize: chunkSize,
 		chunks:    chunks,
 		nextChunk: 0,
 		dbConn:    dbConn,
 	}, nil
+}
+
+// GetIndexID returns the selected index ID, or zero if no index matched.
+func (s *RandomIterator) GetIndexID() int64 {
+	return s.indexID
 }
 
 // Next get the next chunk

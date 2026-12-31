@@ -132,6 +132,8 @@ func (s *TiDBSource) GetGlobalChecksumIterator(
 	}
 	originTable.Fields = fields
 
+	startRange = restoreChecksumIndex(startRange, tableInfo)
+
 	switch originTable.SplitterStrategy {
 	case config.SplitterStrategyLimit:
 		limitIter, err := splitter.NewLimitIteratorWithCheckpoint(
@@ -148,6 +150,39 @@ func (s *TiDBSource) GetGlobalChecksumIterator(
 		}
 		return randomIter, randomIter.Len(), nil
 	}
+}
+
+// Older checksum checkpoints only stored the index columns. Recover the ID
+// only if a complete upper bound identifies a single index in the current table.
+func restoreChecksumIndex(start *splitter.RangeInfo, info *model.TableInfo) *splitter.RangeInfo {
+	if start == nil || start.IndexID != 0 || start.ChunkRange == nil {
+		return start
+	}
+	last := start.ChunkRange
+	if last.Index == nil || len(last.Bounds) == 0 || len(last.Bounds) != len(last.IndexColumnNames) {
+		return start
+	}
+	for i, bound := range last.Bounds {
+		if bound == nil || !bound.HasUpper || !strings.EqualFold(bound.Column, last.IndexColumnNames[i].O) {
+			return start
+		}
+	}
+	var match *model.IndexInfo
+	for _, index := range info.Indices {
+		if index == nil || !utils.IsIndexMatchingColumns(index, last.IndexColumnNames) {
+			continue
+		}
+		if match != nil {
+			return start
+		}
+		match = index
+	}
+	if match == nil || match.ID == 0 {
+		return start
+	}
+	resolved := *start
+	resolved.IndexID = match.ID
+	return &resolved
 }
 
 // prepareChecksumSplitFields returns the split fields for global-checksum mode.

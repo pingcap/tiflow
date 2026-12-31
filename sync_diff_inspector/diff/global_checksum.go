@@ -218,6 +218,10 @@ func produceChecksumTasks(
 	tableIndex int,
 	taskCh chan<- checksumTask,
 ) error {
+	var indexID int64
+	if indexed, ok := iter.(interface{ GetIndexID() int64 }); ok {
+		indexID = indexed.GetIndexID()
+	}
 	seq := 0
 	for {
 		chunkRange, err := iter.Next()
@@ -225,10 +229,11 @@ func produceChecksumTasks(
 			return errors.Trace(err)
 		}
 		chunkRange.Index.TableIndex = tableIndex
+		rangeInfo := &splitter.RangeInfo{ChunkRange: chunkRange, IndexID: indexID}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case taskCh <- checksumTask{seq: seq, rangeInfo: &splitter.RangeInfo{ChunkRange: chunkRange}}:
+		case taskCh <- checksumTask{seq: seq, rangeInfo: rangeInfo}:
 			seq++
 		}
 	}
@@ -294,7 +299,7 @@ func createChecksumIterator(
 	}
 	var startRange *splitter.RangeInfo
 	if st.LastRange != nil {
-		startRange = &splitter.RangeInfo{ChunkRange: st.LastRange.Clone()}
+		startRange = &splitter.RangeInfo{ChunkRange: st.LastRange.Clone(), IndexID: st.IndexID}
 	}
 	checksumSrc, ok := src.(source.ChecksumCapableSource)
 	if !ok {
@@ -379,6 +384,7 @@ func (df *Diff) getSourceGlobalChecksum(
 				state.Count = totalCount
 				state.Checksum = totalChecksum
 				state.LastRange = ordered.rangeInfo.ChunkRange.Clone()
+				state.IndexID = ordered.rangeInfo.IndexID
 			})
 		}
 	}()
