@@ -206,11 +206,11 @@ func (s *Server) Start(ctx context.Context) (err error) {
 	// (maybe more requests are sent from chrome or its extensions).
 
 	userHandles := map[string]http.Handler{
-		"/apis/":  apiHandler,
 		"/status": getStatusHandle(),
 		"/debug/": getDebugHandler(),
 	}
 	if s.cfg.OpenAPI {
+		userHandles["/apis/"] = apiHandler
 		if initOpenAPIErr := s.InitOpenAPIHandles(tlsConfig); initOpenAPIErr != nil {
 			return terror.ErrOpenAPICommonError.Delegate(initOpenAPIErr)
 		}

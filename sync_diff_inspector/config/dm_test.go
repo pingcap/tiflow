@@ -31,6 +31,27 @@ func equal(a *DataSource, b *DataSource) bool {
 	return a.Host == b.Host && a.Port == b.Port && a.Password == b.Password && a.User == b.User
 }
 
+func TestGetDMTaskCfgHTTPError(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   string
+	}{
+		{http.StatusNotFound, "404 page not found", "DM returned HTTP 404 for subtask config; check that dm-master has openapi = true"},
+		{http.StatusServiceUnavailable, `{"result":false,"msg":"internal details"}`, "DM returned HTTP 503 for subtask config"},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			_, err := getDMTaskCfg(server.URL, "test")
+			require.EqualError(t, err, tc.want)
+		})
+	}
+}
+
 func TestGetDMTaskCfg(t *testing.T) {
 	mockServer := httptest.NewServer(http.HandlerFunc(testHandler))
 	defer mockServer.Close()
