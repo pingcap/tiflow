@@ -245,19 +245,19 @@ func TestRandomSpliter(t *testing.T) {
 			},
 			[]chunkResult{
 				{
-					"(`b` < ?) OR (`b` = ? AND `c` <= ?)",
+					"(`b` < ? OR `b` IS NULL) OR (`b` = ? AND (`c` <= ? OR `c` IS NULL))",
 					[]interface{}{"a", "a", "1.1"},
 				}, {
-					"((`b` > ?) OR (`b` = ? AND `c` > ?)) AND ((`b` < ?) OR (`b` = ? AND `c` <= ?))",
+					"((`b` > ?) OR (`b` = ? AND `c` > ?)) AND ((`b` < ? OR `b` IS NULL) OR (`b` = ? AND (`c` <= ? OR `c` IS NULL)))",
 					[]interface{}{"a", "a", "1.1", "b", "b", "2.2"},
 				}, {
-					"((`b` > ?) OR (`b` = ? AND `c` > ?)) AND ((`b` < ?) OR (`b` = ? AND `c` <= ?))",
+					"((`b` > ?) OR (`b` = ? AND `c` > ?)) AND ((`b` < ? OR `b` IS NULL) OR (`b` = ? AND (`c` <= ? OR `c` IS NULL)))",
 					[]interface{}{"b", "b", "2.2", "c", "c", "3.3"},
 				}, {
-					"((`b` > ?) OR (`b` = ? AND `c` > ?)) AND ((`b` < ?) OR (`b` = ? AND `c` <= ?))",
+					"((`b` > ?) OR (`b` = ? AND `c` > ?)) AND ((`b` < ? OR `b` IS NULL) OR (`b` = ? AND (`c` <= ? OR `c` IS NULL)))",
 					[]interface{}{"c", "c", "3.3", "d", "d", "4.4"},
 				}, {
-					"((`b` > ?) OR (`b` = ? AND `c` > ?)) AND ((`b` < ?) OR (`b` = ? AND `c` <= ?))",
+					"((`b` > ?) OR (`b` = ? AND `c` > ?)) AND ((`b` < ? OR `b` IS NULL) OR (`b` = ? AND (`c` <= ? OR `c` IS NULL)))",
 					[]interface{}{"d", "d", "4.4", "e", "e", "5.5"},
 				}, {
 					"(`b` > ?) OR (`b` = ? AND `c` > ?)",
@@ -274,19 +274,19 @@ func TestRandomSpliter(t *testing.T) {
 			},
 			[]chunkResult{
 				{
-					"(`b` <= ?)",
+					"(`b` <= ? OR `b` IS NULL)",
 					[]interface{}{"a"},
 				}, {
-					"((`b` > ?)) AND ((`b` <= ?))",
+					"((`b` > ?)) AND ((`b` <= ? OR `b` IS NULL))",
 					[]interface{}{"a", "b"},
 				}, {
-					"((`b` > ?)) AND ((`b` <= ?))",
+					"((`b` > ?)) AND ((`b` <= ? OR `b` IS NULL))",
 					[]interface{}{"b", "c"},
 				}, {
-					"((`b` > ?)) AND ((`b` <= ?))",
+					"((`b` > ?)) AND ((`b` <= ? OR `b` IS NULL))",
 					[]interface{}{"c", "d"},
 				}, {
-					"((`b` > ?)) AND ((`b` <= ?))",
+					"((`b` > ?)) AND ((`b` <= ? OR `b` IS NULL))",
 					[]interface{}{"d", "e"},
 				}, {
 					"(`b` > ?)",
@@ -303,19 +303,19 @@ func TestRandomSpliter(t *testing.T) {
 			},
 			[]chunkResult{
 				{
-					"(`a` <= ?)",
+					"(`a` <= ? OR `a` IS NULL)",
 					[]interface{}{"1"},
 				}, {
-					"((`a` > ?)) AND ((`a` <= ?))",
+					"((`a` > ?)) AND ((`a` <= ? OR `a` IS NULL))",
 					[]interface{}{"1", "2"},
 				}, {
-					"((`a` > ?)) AND ((`a` <= ?))",
+					"((`a` > ?)) AND ((`a` <= ? OR `a` IS NULL))",
 					[]interface{}{"2", "3"},
 				}, {
-					"((`a` > ?)) AND ((`a` <= ?))",
+					"((`a` > ?)) AND ((`a` <= ? OR `a` IS NULL))",
 					[]interface{}{"3", "4"},
 				}, {
-					"((`a` > ?)) AND ((`a` <= ?))",
+					"((`a` > ?)) AND ((`a` <= ? OR `a` IS NULL))",
 					[]interface{}{"4", "5"},
 				}, {
 					"(`a` > ?)",
@@ -848,6 +848,115 @@ func TestBucketSpliterHint(t *testing.T) {
 			require.NotNil(t, chunkRange)
 			require.Equal(t, testCase.expectedColumns, chunkRange.IndexColumnNames)
 			iter.Close()
+		})
+	}
+}
+
+func TestSplitNullableColumns(t *testing.T) {
+	ctx := context.Background()
+	store, dom := testkit.CreateMockStoreAndDomain(t)
+	tk := testkit.NewTestKit(t, store)
+	tk.MustExec("CREATE DATABASE null_test")
+	tk.MustExec("USE null_test")
+	db := testkit.CreateMockDB(tk)
+	t.Cleanup(func() {
+		require.NoError(t, db.Close())
+	})
+
+	testCases := []struct {
+		table   string
+		columns string
+		fields  string
+		row     func(i int) string
+	}{
+		{
+			table:   "single",
+			columns: "k INT NULL, UNIQUE KEY uk (k)",
+			fields:  "k",
+			row: func(i int) string {
+				if i < 20 {
+					return "NULL"
+				}
+				return fmt.Sprintf("%d", i)
+			},
+		},
+		{
+			table:   "composite",
+			columns: "k INT NULL, j INT NULL, UNIQUE KEY uk (k, j)",
+			fields:  "k,j",
+			row: func(i int) string {
+				k, j := fmt.Sprintf("%d", i/10), fmt.Sprintf("%d", i%10)
+				if i < 20 {
+					k = "NULL"
+				}
+				if i%10 < 3 {
+					j = "NULL"
+				}
+				return k + ", " + j
+			},
+		},
+	}
+
+	const rowCount = 320
+	for _, testCase := range testCases {
+		t.Run(testCase.table, func(t *testing.T) {
+			tk.MustExec(fmt.Sprintf("CREATE TABLE %s (id INT NOT NULL, %s)", testCase.table, testCase.columns))
+			values := make([]string, 0, rowCount)
+			for i := range rowCount {
+				values = append(values, fmt.Sprintf("(%d, %s)", i, testCase.row(i)))
+			}
+			tk.MustExec(fmt.Sprintf("INSERT INTO %s VALUES %s", testCase.table, strings.Join(values, ",")))
+			tk.MustExec(fmt.Sprintf("ANALYZE TABLE %s WITH 5 BUCKETS, 0 TOPN", testCase.table))
+			tbl, err := dom.InfoSchema().TableByName(ctx, ast.NewCIStr("null_test"), ast.NewCIStr(testCase.table))
+			require.NoError(t, err)
+			tableDiff := &common.TableDiff{
+				Schema:    "null_test",
+				Table:     testCase.table,
+				Info:      tbl.Meta(),
+				Fields:    testCase.fields,
+				Range:     "TRUE",
+				ChunkSize: 64,
+			}
+
+			requireCover := func(t *testing.T, iter ChunkIterator) {
+				defer iter.Close()
+				seen := make(map[int]struct{}, rowCount)
+				collectIDs := func(chunkRange *chunk.Range) {
+					rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT id FROM null_test.%s WHERE %s", testCase.table, chunkRange.Where), chunkRange.Args...)
+					require.NoError(t, err)
+					defer func() { require.NoError(t, rows.Close()) }()
+					for rows.Next() {
+						var id int
+						require.NoError(t, rows.Scan(&id))
+						require.NotContains(t, seen, id)
+						seen[id] = struct{}{}
+					}
+					require.NoError(t, rows.Err())
+				}
+				chunkCount := 0
+				for {
+					chunkRange, err := iter.Next()
+					require.NoError(t, err)
+					if chunkRange == nil {
+						break
+					}
+					chunkCount++
+					collectIDs(chunkRange)
+				}
+				require.Greater(t, chunkCount, 1)
+				require.Len(t, seen, rowCount)
+			}
+
+			t.Run("random", func(t *testing.T) {
+				iter, err := NewRandomIterator(ctx, "", tableDiff, db)
+				require.NoError(t, err)
+				requireCover(t, iter)
+			})
+			t.Run("bucket", func(t *testing.T) {
+				iter, err := NewBucketIterator(ctx, "", tableDiff, db)
+				require.NoError(t, err)
+				requireCover(t, iter)
+			})
 		})
 	}
 }

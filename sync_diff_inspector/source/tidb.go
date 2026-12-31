@@ -178,11 +178,13 @@ func prepareChecksumSplitFields(tableInfo *model.TableInfo) (string, error) {
 
 func ensureChecksumSplitOnRowID(tableInfo *model.TableInfo) {
 	if dbutil.FindColumnByName(tableInfo.Columns, "_tidb_rowid") == nil {
+		fieldType := types.NewFieldType(mysql.TypeLonglong)
+		fieldType.AddFlag(mysql.NotNullFlag)
 		tableInfo.Columns = append(tableInfo.Columns, &model.ColumnInfo{
 			Name:      ast.NewCIStr("_tidb_rowid"),
 			Offset:    len(tableInfo.Columns),
 			State:     model.StatePublic,
-			FieldType: *types.NewFieldType(mysql.TypeLonglong),
+			FieldType: *fieldType,
 		})
 	}
 
