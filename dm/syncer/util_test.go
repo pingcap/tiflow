@@ -15,6 +15,7 @@ package syncer
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -23,11 +24,35 @@ import (
 	"github.com/pingcap/tidb/pkg/parser/ast"
 	_ "github.com/pingcap/tidb/pkg/types/parser_driver"
 	"github.com/pingcap/tidb/pkg/util/filter"
+	"github.com/pingcap/tiflow/dm/config"
+	"github.com/pingcap/tiflow/dm/config/security"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	tcontext "github.com/pingcap/tiflow/dm/pkg/context"
 	"github.com/pingcap/tiflow/dm/syncer/dbconn"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSubtaskBinlogTLSCipherSuites(t *testing.T) {
+	ca, err := os.ReadFile("../tests/tls/conf/ca.pem")
+	require.NoError(t, err)
+
+	cfg := &config.SubTaskConfig{}
+	cfg.From.Security = &security.Security{SSLCABytes: ca}
+	syncCfg, err := subtaskCfg2BinlogSyncerCfg(cfg, time.UTC, nil)
+	require.NoError(t, err)
+	require.NotNil(t, syncCfg.TLSConfig)
+	require.Equal(t, conn.MySQLTLSCipherSuites(), syncCfg.TLSConfig.CipherSuites)
+
+	cfg.From.Security = &security.Security{}
+	syncCfg, err = subtaskCfg2BinlogSyncerCfg(cfg, time.UTC, nil)
+	require.NoError(t, err)
+	require.Nil(t, syncCfg.TLSConfig)
+
+	cfg.From.Security = nil
+	syncCfg, err = subtaskCfg2BinlogSyncerCfg(cfg, time.UTC, nil)
+	require.NoError(t, err)
+	require.Nil(t, syncCfg.TLSConfig)
+}
 
 func TestGetTableByDML(t *testing.T) {
 	cases := []struct {
