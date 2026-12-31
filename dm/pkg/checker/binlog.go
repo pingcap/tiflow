@@ -347,7 +347,6 @@ func (c *MetaPositionChecker) check(ctx context.Context, handshakeTimeout, event
 	// StartSync holds the syncer's lock during the handshake, so calling
 	// syncer.Close on cancellation cannot interrupt a blocked greeting read.
 	checkCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	var syncConn net.Conn
 	syncCfg := replication.BinlogSyncerConfig{
 		ServerID:  randomServerID,
@@ -362,8 +361,7 @@ func (c *MetaPositionChecker) check(ctx context.Context, handshakeTimeout, event
 		// as an idle binlog or replace syncConn while we clear its deadline.
 		DisableRetrySync: true,
 		Dialer: func(dialCtx context.Context, network, address string) (net.Conn, error) {
-			// Bound both the initial connection and the KILL connection opened
-			// by syncer.Close. The dial timeout alone does not cover MySQL I/O.
+			// The dial timeout alone does not cover MySQL I/O.
 			d := net.Dialer{Deadline: time.Now().Add(handshakeTimeout)}
 			if deadline, ok := dialCtx.Deadline(); ok && deadline.Before(d.Deadline) {
 				d.Deadline = deadline
@@ -383,7 +381,12 @@ func (c *MetaPositionChecker) check(ctx context.Context, handshakeTimeout, event
 	}
 
 	syncer := replication.NewBinlogSyncer(syncCfg)
-	defer syncer.Close()
+	defer func() {
+		// Close the original socket and prevent Close's KILL dial from
+		// starting another handshake on a stalled server.
+		cancel()
+		syncer.Close()
+	}()
 	var streamer *replication.BinlogStreamer
 	if c.enableGTID {
 		gtidSet, err2 := gtid.ParserGTID(flavor, c.meta.BinLogGTID)

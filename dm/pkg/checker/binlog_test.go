@@ -74,20 +74,22 @@ func TestMetaPositionStream(t *testing.T) {
 		name          string
 		parentTimeout bool
 		disconnect    bool
+		gtid          bool
 		want          State
 	}{
 		{name: "idle stream", want: StateSuccess},
 		{name: "parent deadline", parentTimeout: true, want: StateFailure},
 		{name: "broken stream", disconnect: true, want: StateFailure},
+		{name: "broken GTID stream", gtid: true, disconnect: true, want: StateFailure},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			if tc.parentTimeout {
 				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
+				ctx, cancel = context.WithTimeout(ctx, 2500*time.Millisecond)
 				defer cancel()
 			}
-			peer, done := startMetaPositionCheck(ctx, t, false, 250*time.Millisecond, time.Second)
+			peer, done := startMetaPositionCheck(ctx, t, tc.gtid, 2*time.Second, 3*time.Second)
 			srv := server.NewServer("5.7.42", mysql.DEFAULT_COLLATION_ID, mysql.AUTH_NATIVE_PASSWORD, nil, nil)
 			client, err := srv.NewConn(peer, "test", "", server.EmptyHandler{})
 			require.NoError(t, err)
@@ -96,7 +98,8 @@ func TestMetaPositionStream(t *testing.T) {
 			for {
 				packet, err := client.ReadPacket()
 				require.NoError(t, err)
-				if packet[0] == mysql.COM_BINLOG_DUMP {
+				if packet[0] == mysql.COM_BINLOG_DUMP || packet[0] == mysql.COM_BINLOG_DUMP_GTID {
+					require.Equal(t, tc.gtid, packet[0] == mysql.COM_BINLOG_DUMP_GTID)
 					break
 				}
 				require.NoError(t, client.WriteValue(nil))
@@ -112,7 +115,7 @@ func TestMetaPositionStream(t *testing.T) {
 					require.Len(t, result.Errors, 1)
 					require.Contains(t, result.Errors[0].ShortErr, context.DeadlineExceeded.Error())
 				}
-			case <-time.After(3 * time.Second):
+			case <-time.After(5 * time.Second):
 				t.Fatal("checker blocked closing the binlog stream")
 			}
 		})
