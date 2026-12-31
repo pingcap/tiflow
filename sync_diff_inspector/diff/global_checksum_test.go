@@ -19,7 +19,9 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -457,4 +459,278 @@ func TestGlobalChecksumErrorCheckpointStopsAtCurrentTable(t *testing.T) {
 	require.Equal(t, []int{0}, okSrc.getIteratorCalls)
 
 	progress.Close()
+}
+
+type structInfoChecksumSource struct {
+	*mockChecksumSource
+	structInfos map[int][]*model.TableInfo
+}
+
+func (s *structInfoChecksumSource) GetSourceStructInfo(_ context.Context, tableIndex int) ([]*model.TableInfo, error) {
+	return s.structInfos[tableIndex], nil
+}
+
+func summarySectionLines(t *testing.T, summary, title string) []string {
+	t.Helper()
+	lines := []string{}
+	found := false
+	for _, line := range strings.Split(summary, "\n") {
+		if !found {
+			if line == title {
+				found = true
+			}
+			continue
+		}
+		if line == "" {
+			if len(lines) > 0 {
+				break
+			}
+			continue
+		}
+		lines = append(lines, line)
+	}
+	require.True(t, found, "summary.txt has no section %q:\n%s", title, summary)
+	require.NotEmpty(t, lines, "summary.txt section %q is empty", title)
+	return lines
+}
+
+func summaryTableNamesAndRows(t *testing.T, block []string) ([][]string, []string) {
+	t.Helper()
+	rows := [][]string{}
+	names := []string{}
+	for _, line := range block {
+		if !strings.HasPrefix(line, "|") {
+			continue
+		}
+		parts := strings.Split(strings.Trim(line, "|"), "|")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		if len(parts) == 0 || strings.EqualFold(parts[0], "table") {
+			continue
+		}
+		rows = append(rows, parts)
+		names = append(names, parts[0])
+	}
+	require.NotEmpty(t, rows, "summary.txt section has no table rows: %v", block)
+	return rows, names
+}
+
+func parseTableInfoForDefaultInterruptTest(t *testing.T, sql string) *model.TableInfo {
+	t.Helper()
+	info, err := utils.GetTableInfoBySQL(sql, parser.New())
+	require.NoError(t, err)
+	return info
+}
+
+func newChecksumIteratorsForInterruptTest(tables []*common.TableDiff) map[int]*mockChecksumIterator {
+	iterators := map[int]*mockChecksumIterator{}
+	for i := range tables {
+		iterators[i] = &mockChecksumIterator{chunks: []*chunk.Range{{
+			Index: &chunk.CID{TableIndex: i, ChunkIndex: 0, ChunkCnt: 1},
+		}}}
+	}
+	return iterators
+}
+
+// TestGlobalChecksumDefaultInterruptAndResume covers the default flow (structure check for all
+// tables, then global checksum data comparison): the first run stops on an error and marks the
+// remaining normal tables as not compared while skipping an ignored-data table, a missing table
+// and a table with a structure difference; the restored second run completes some tables, stops
+// on another error, keeps the already completed tables (including an empty matched table) and
+// marks only the remaining normal table as not compared.
+func TestGlobalChecksumDefaultInterruptAndResume(t *testing.T) {
+	redact := dmlog.IsRedactLogEnabled()
+	t.Cleanup(func() { dmlog.SetRedactLog(redact) })
+	dmlog.SetRedactLog(false)
+
+	dir := t.TempDir()
+	taskCfg := &config.TaskConfig{OutputDir: dir, FixDir: filepath.Join(dir, "fix")}
+	normalSQL := func(table string) string {
+		return fmt.Sprintf("CREATE TABLE shop.%s (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a))", table)
+	}
+	downInfo := map[string]*model.TableInfo{}
+	for _, table := range []string{"z_done_empty", "y_done_rows", "x_orders", "w_later", "s_error2", "r_tail"} {
+		downInfo[table] = parseTableInfoForDefaultInterruptTest(t, normalSQL(table))
+	}
+	downInfo["q_ignore"] = parseTableInfoForDefaultInterruptTest(t, "CREATE TABLE shop.q_ignore (a INT NOT NULL, PRIMARY KEY (a))")
+	downInfo["o_struct"] = parseTableInfoForDefaultInterruptTest(t, "CREATE TABLE shop.o_struct (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a))")
+
+	tables := []*common.TableDiff{
+		{Schema: "shop", Table: "z_done_empty", Info: downInfo["z_done_empty"]},
+		{Schema: "shop", Table: "y_done_rows", Info: downInfo["y_done_rows"]},
+		{Schema: "shop", Table: "x_orders", Info: downInfo["x_orders"]},
+		{Schema: "shop", Table: "w_later", Info: downInfo["w_later"]},
+		{Schema: "shop", Table: "s_error2", Info: downInfo["s_error2"]},
+		{Schema: "shop", Table: "r_tail", Info: downInfo["r_tail"]},
+		{Schema: "shop", Table: "q_ignore", Info: downInfo["q_ignore"]},
+		{Schema: "shop", Table: "p_missing", TableLack: common.DownstreamTableLackFlag},
+		{Schema: "shop", Table: "o_struct", Info: downInfo["o_struct"]},
+	}
+	structInfos := map[int][]*model.TableInfo{}
+	for i, table := range tables {
+		switch table.Table {
+		case "q_ignore":
+			upstream := parseTableInfoForDefaultInterruptTest(t, "CREATE TABLE shop.q_ignore (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a))")
+			structInfos[i] = []*model.TableInfo{upstream}
+		case "o_struct":
+			upstream := parseTableInfoForDefaultInterruptTest(t, "CREATE TABLE shop.o_struct (a INT NOT NULL, b INT NOT NULL, UNIQUE KEY uk_b (b))")
+			structInfos[i] = []*model.TableInfo{upstream}
+		case "p_missing":
+			structInfos[i] = nil
+		default:
+			structInfos[i] = []*model.TableInfo{downInfo[table.Table].Clone()}
+		}
+	}
+
+	newDiff := func(errInfos, okInfos map[int]map[int]*source.ChecksumInfo) *Diff {
+		errSrc := &structInfoChecksumSource{
+			mockChecksumSource: &mockChecksumSource{
+				iterators:    newChecksumIteratorsForInterruptTest(tables),
+				tables:       tables,
+				infosByTable: errInfos,
+			},
+			structInfos: structInfos,
+		}
+		okSrc := &mockChecksumSource{
+			iterators:    newChecksumIteratorsForInterruptTest(tables),
+			tables:       tables,
+			infosByTable: okInfos,
+		}
+		return &Diff{
+			upstream:         errSrc,
+			downstream:       okSrc,
+			workSource:       okSrc,
+			checkThreadCount: 1,
+			cp:               new(checkpoints.Checkpoint),
+			report:           report.NewReport(taskCfg),
+			CheckpointDir:    dir,
+			FixSQLDir:        filepath.Join(dir, "fix"),
+		}
+	}
+	run := func(name string, errInfos, okInfos map[int]map[int]*source.ChecksumInfo) (*Diff, string, string, string) {
+		df := newDiff(errInfos, okInfos)
+		df.report.Init(tables, nil, nil)
+		require.NoError(t, df.initCheckpoint())
+		require.NoError(t, df.StructEqual(context.Background()))
+		require.NoError(t, df.Equal(context.Background()))
+		var out bytes.Buffer
+		require.NoError(t, df.report.CommitSummary())
+		require.NoError(t, df.report.Print(&out))
+		summaryBytes, err := os.ReadFile(filepath.Join(dir, "summary.txt"))
+		require.NoError(t, err)
+		ckptBytes, err := os.ReadFile(filepath.Join(dir, checkpointFile))
+		require.NoError(t, err)
+		t.Logf("%s summary.txt:\n%s", name, summaryBytes)
+		t.Logf("%s console:\n%s", name, out.String())
+		t.Logf("%s checkpoint:\n%s", name, ckptBytes)
+		return df, string(summaryBytes), out.String(), string(ckptBytes)
+	}
+
+	// First run: z 0/0 and y 10/10 match, x_orders errors. w/s/r remain uncompared,
+	// q_ignore (IgnoreDataCheck), p_missing (missing) and o_struct (structure
+	// difference) keep their existing results.
+	run1Err := map[int]map[int]*source.ChecksumInfo{
+		0: {0: {Count: 0, Checksum: 0}},
+		1: {0: {Count: 10, Checksum: 7}},
+		2: {0: {Err: errors.New("No database selected")}},
+		3: {0: {Count: 0, Checksum: 0}},
+		4: {0: {Count: 0, Checksum: 0}},
+		5: {0: {Count: 0, Checksum: 0}},
+	}
+	run1OK := map[int]map[int]*source.ChecksumInfo{
+		0: {0: {Count: 0, Checksum: 0}},
+		1: {0: {Count: 10, Checksum: 7}},
+		2: {0: {Err: errors.New("No database selected")}},
+		3: {0: {Count: 0, Checksum: 0}},
+		4: {0: {Count: 0, Checksum: 0}},
+		5: {0: {Count: 0, Checksum: 0}},
+	}
+	progress.SetOutput(io.Discard)
+	df1, summary1, console1, ckpt1 := run("run1", run1Err, run1OK)
+	progress.Close()
+
+	require.Contains(t, ckpt1, `"table-index":2`)
+	failed1 := summarySectionLines(t, summary1, "Comparison failed for the following tables:")
+	require.Equal(t, []string{"`shop`.`x_orders`: No database selected"}, failed1)
+	notCompared1 := summarySectionLines(t, summary1, "The following tables were not compared")
+	rows1, names1 := summaryTableNamesAndRows(t, notCompared1)
+	require.ElementsMatch(t, []string{"`shop`.`w_later`", "`shop`.`s_error2`", "`shop`.`r_tail`"}, names1)
+	for _, row := range rows1 {
+		require.Equal(t, []string{row[0], "not compared", "-", "-", "-", "-"}, row)
+	}
+	equal1 := summarySectionLines(t, summary1, "Tables with matching structure and data:")
+	_, equalNames1 := summaryTableNamesAndRows(t, equal1)
+	require.ElementsMatch(t, []string{"`shop`.`y_done_rows`", "`shop`.`z_done_empty`"}, equalNames1)
+	inconsistent1 := summarySectionLines(t, summary1, "The following tables contains inconsistent data")
+	_, inconsistentNames1 := summaryTableNamesAndRows(t, inconsistent1)
+	require.ElementsMatch(t, []string{"`shop`.`q_ignore`", "`shop`.`p_missing`", "`shop`.`o_struct`"}, inconsistentNames1)
+	require.Equal(t, int32(2), df1.report.PassNum)
+	require.Equal(t, int32(2), df1.report.FailedNum)
+	require.Equal(t, int32(1), df1.report.SkippedNum)
+	require.Equal(t, report.Error, df1.report.Result)
+	require.Contains(t, console1, "`shop`.`x_orders`")
+	for _, name := range []string{"w_later", "s_error2", "r_tail"} {
+		require.Contains(t, console1, "`shop`.`"+name+"` was not compared")
+	}
+	for _, name := range []string{"q_ignore", "p_missing", "o_struct"} {
+		require.NotContains(t, console1, "`shop`.`"+name+"` was not compared")
+	}
+	require.NotContains(t, console1, "The rest of tables are all equal")
+
+	// Restored run: structure check reruns, x_orders and w_later complete, s_error2
+	// errors and only r_tail remains uncompared. z (empty) and the other completed
+	// tables keep their matched result (the snapshot already dropped UpCount/DownCount
+	// before this change, so y/x restored counts follow the existing snapshot defect).
+	run2Err := map[int]map[int]*source.ChecksumInfo{
+		0: {0: {Count: 0, Checksum: 0}},
+		1: {0: {Count: 10, Checksum: 7}},
+		2: {0: {Count: 5, Checksum: 9}},
+		3: {0: {Count: 0, Checksum: 0}},
+		4: {0: {Err: errors.New("checksum failed")}},
+		5: {0: {Count: 0, Checksum: 0}},
+	}
+	run2OK := map[int]map[int]*source.ChecksumInfo{
+		0: {0: {Count: 0, Checksum: 0}},
+		1: {0: {Count: 10, Checksum: 7}},
+		2: {0: {Count: 5, Checksum: 9}},
+		3: {0: {Count: 0, Checksum: 0}},
+		4: {0: {Count: 0, Checksum: 0}},
+		5: {0: {Count: 0, Checksum: 0}},
+	}
+	progress.SetOutput(io.Discard)
+	df2, summary2, console2, ckpt2 := run("run2_resume", run2Err, run2OK)
+	progress.Close()
+
+	require.Contains(t, ckpt2, `"table-index":4`)
+	failed2 := summarySectionLines(t, summary2, "Comparison failed for the following tables:")
+	require.Equal(t, []string{"`shop`.`s_error2`: checksum failed"}, failed2)
+	notCompared2 := summarySectionLines(t, summary2, "The following tables were not compared")
+	rows2, names2 := summaryTableNamesAndRows(t, notCompared2)
+	require.Equal(t, []string{"`shop`.`r_tail`"}, names2)
+	require.Equal(t, []string{"`shop`.`r_tail`", "not compared", "-", "-", "-", "-"}, rows2[0])
+	equal2 := summarySectionLines(t, summary2, "Tables with matching structure and data:")
+	rowsEqual2, equalNames2 := summaryTableNamesAndRows(t, equal2)
+	require.ElementsMatch(t, []string{"`shop`.`w_later`", "`shop`.`x_orders`", "`shop`.`y_done_rows`", "`shop`.`z_done_empty`"}, equalNames2)
+	for _, row := range rowsEqual2 {
+		if row[0] == "`shop`.`z_done_empty`" {
+			require.Equal(t, []string{"`shop`.`z_done_empty`", "0", "0"}, row)
+		}
+	}
+	inconsistent2 := summarySectionLines(t, summary2, "The following tables contains inconsistent data")
+	_, inconsistentNames2 := summaryTableNamesAndRows(t, inconsistent2)
+	require.ElementsMatch(t, []string{"`shop`.`q_ignore`", "`shop`.`p_missing`", "`shop`.`o_struct`"}, inconsistentNames2)
+	require.Equal(t, int32(4), df2.report.PassNum)
+	require.Equal(t, int32(2), df2.report.FailedNum)
+	require.Equal(t, int32(1), df2.report.SkippedNum)
+	require.Equal(t, report.Error, df2.report.Result)
+	require.Contains(t, console2, "`shop`.`s_error2`")
+	require.Contains(t, console2, "`shop`.`r_tail` was not compared")
+	for _, name := range []string{"w_later", "x_orders", "y_done_rows", "z_done_empty"} {
+		require.NotContains(t, console2, "`shop`.`"+name+"` was not compared")
+	}
+	for _, name := range []string{"q_ignore", "p_missing", "o_struct"} {
+		require.NotContains(t, console2, "`shop`.`"+name+"` was not compared")
+	}
+	require.NotContains(t, console2, "The rest of tables are all equal")
 }

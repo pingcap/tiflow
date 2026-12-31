@@ -641,3 +641,285 @@ func TestCommitSummaryMixedResults(t *testing.T) {
 	require.Contains(t, out.String(), "error occurred in `shop`.`orders`")
 	require.NotContains(t, out.String(), "The rest of tables are all equal")
 }
+
+// summaryBlock returns the non-empty lines of the section whose heading line
+// equals title, from the line after the heading up to the blank line that ends
+// the section.
+func summaryBlock(t *testing.T, summary, title string) []string {
+	t.Helper()
+	lines := strings.Split(summary, "\n")
+	for i, line := range lines {
+		if line != title {
+			continue
+		}
+		block := make([]string, 0)
+		for _, next := range lines[i+1:] {
+			if next == "" {
+				if len(block) > 0 {
+					break
+				}
+				continue
+			}
+			block = append(block, next)
+		}
+		require.NotEmpty(t, block, "summary.txt section %q is empty", title)
+		return block
+	}
+	require.FailNow(t, "summary.txt has no section", "title %q not found in:\n%s", title, summary)
+	return nil
+}
+
+// summaryTableRows returns the data rows of the table of a summary section as
+// trimmed cells, so a check reads cells instead of searching free text.
+func summaryTableRows(t *testing.T, block []string) [][]string {
+	t.Helper()
+	rows := make([][]string, 0)
+	for _, line := range block {
+		if !strings.HasPrefix(line, "|") {
+			continue
+		}
+		cells := strings.Split(strings.Trim(line, "|"), "|")
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
+		}
+		if strings.EqualFold(cells[0], "TABLE") {
+			continue
+		}
+		rows = append(rows, cells)
+	}
+	require.NotEmpty(t, rows, "summary.txt section has no table rows: %v", block)
+	return rows
+}
+
+// TestCommitSummaryDoesNotReportNotComparedTableAsEqual covers the review of pull request
+// #13157 (discussion r5100728373): tables after a comparison error are never compared and
+// keep the defaults of Init. Once marked as not compared, summary.txt must not list them as
+// matching or count them as passing, both with and without the earlier structure check.
+func TestCommitSummaryDoesNotReportNotComparedTableAsEqual(t *testing.T) {
+	redact := dmlog.IsRedactLogEnabled()
+	t.Cleanup(func() { dmlog.SetRedactLog(redact) })
+	dmlog.SetRedactLog(false)
+
+	for _, tc := range []struct {
+		name          string
+		structChecked bool
+	}{
+		{name: "data_only"},
+		{name: "struct_checked", structChecked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			r := NewReport(&config.TaskConfig{OutputDir: dir})
+			r.Init([]*common.TableDiff{
+				{Schema: "shop", Table: "orders"},
+				{Schema: "shop", Table: "items"},
+			}, nil, nil)
+			if tc.structChecked {
+				r.SetTableStructCheckResult("shop", "orders", true, false, common.AllTableExistFlag)
+				r.SetTableStructCheckResult("shop", "items", true, false, common.AllTableExistFlag)
+			}
+			r.SetTableMeetError("shop", "orders", errors.New("No database selected"))
+			r.MarkTableNotCompared("shop", "items")
+
+			require.NoError(t, r.CommitSummary())
+			data, err := os.ReadFile(path.Join(dir, "summary.txt"))
+			require.NoError(t, err)
+			summary := string(data)
+
+			failed := summaryBlock(t, summary, "Comparison failed for the following tables:")
+			require.Equal(t, []string{"`shop`.`orders`: No database selected"}, failed)
+
+			notCompared := summaryBlock(t, summary, "The following tables were not compared")
+			require.Equal(t, [][]string{{"`shop`.`items`", "not compared", "-", "-", "-", "-"}}, summaryTableRows(t, notCompared))
+
+			require.NotContains(t, summary, "equivalent")
+			require.NotContains(t, summary, "matching structure and data")
+			require.Equal(t, 1, strings.Count(summary, "`shop`.`items`"))
+			require.Zero(t, r.PassNum)
+			require.Zero(t, r.FailedNum)
+			require.Zero(t, r.SkippedNum)
+
+			var out bytes.Buffer
+			require.NoError(t, r.Print(&out))
+			require.Contains(t, out.String(), "`shop`.`items` was not compared")
+			require.NotContains(t, out.String(), "The rest of tables are all equal")
+		})
+	}
+}
+
+// TestCommitSummaryKeepsComparedTablesAndSkipsExcludedTables covers a run that stops on an
+// error after a compared empty table, a matched table, a changed table and missing tables
+// were handled, and after some remaining tables were marked not compared. Compared results
+// and tables excluded from marking (structure difference, missing side, own error) keep
+// their own result.
+func TestCommitSummaryKeepsComparedTablesAndSkipsExcludedTables(t *testing.T) {
+	redact := dmlog.IsRedactLogEnabled()
+	t.Cleanup(func() { dmlog.SetRedactLog(redact) })
+	dmlog.SetRedactLog(false)
+
+	dir := t.TempDir()
+	r := NewReport(&config.TaskConfig{OutputDir: dir})
+	r.Init([]*common.TableDiff{
+		{Schema: "shop", Table: "empty"},
+		{Schema: "shop", Table: "matched"},
+		{Schema: "shop", Table: "changed"},
+		{Schema: "shop", Table: "missing"},
+		{Schema: "shop", Table: "missing2"},
+		{Schema: "shop", Table: "ignored"},
+		{Schema: "shop", Table: "structDiff"},
+		{Schema: "shop", Table: "orders"},
+		{Schema: "shop", Table: "items"},
+		{Schema: "shop", Table: "late"},
+	}, nil, nil)
+	for _, table := range []string{"empty", "matched", "changed", "orders", "items", "late"} {
+		r.SetTableStructCheckResult("shop", table, true, false, common.AllTableExistFlag)
+	}
+	r.SetTableStructCheckResult("shop", "missing", false, true, common.DownstreamTableLackFlag)
+	r.SetTableStructCheckResult("shop", "missing2", false, true, common.UpstreamTableLackFlag)
+	r.SetTableStructCheckResult("shop", "ignored", false, true, common.AllTableExistFlag)
+	r.SetTableStructCheckResult("shop", "structDiff", false, false, common.AllTableExistFlag)
+	r.SetTableDataCheckResult("shop", "empty", true, 0, 0, 0, 0, &chunk.CID{TableIndex: 0, ChunkCnt: 1})
+	r.SetTableDataCheckResult("shop", "matched", true, 0, 0, 3, 3, &chunk.CID{TableIndex: 1, ChunkCnt: 1})
+	r.SetTableDataCheckResult("shop", "changed", false, 1, 2, 4, 3, &chunk.CID{TableIndex: 2, ChunkCnt: 1})
+	r.SetTableMeetError("shop", "orders", errors.New("checksum failed"))
+
+	for _, table := range []string{"items", "late"} {
+		r.MarkTableNotCompared("shop", table)
+	}
+	// These tables must keep their existing result instead of being marked.
+	for _, table := range []string{"ignored", "missing", "missing2", "structDiff", "orders"} {
+		r.MarkTableNotCompared("shop", table)
+	}
+
+	require.NoError(t, r.CommitSummary())
+	data, err := os.ReadFile(path.Join(dir, "summary.txt"))
+	require.NoError(t, err)
+	summary := string(data)
+
+	failed := summaryBlock(t, summary, "Comparison failed for the following tables:")
+	require.Equal(t, []string{"`shop`.`orders`: checksum failed"}, failed)
+
+	notCompared := summaryBlock(t, summary, "The following tables were not compared")
+	require.Equal(t, [][]string{
+		{"`shop`.`items`", "not compared", "-", "-", "-", "-"},
+		{"`shop`.`late`", "not compared", "-", "-", "-", "-"},
+	}, summaryTableRows(t, notCompared))
+
+	inconsistent := summaryBlock(t, summary, "The following tables contains inconsistent data")
+	require.ElementsMatch(t, [][]string{
+		{"`shop`.`changed`", "succeed", "true", "+1/-2", "4", "3"},
+		{"`shop`.`missing`", "skipped", "false", "+0/-0", "0", "0"},
+		{"`shop`.`missing2`", "skipped", "false", "+0/-0", "0", "0"},
+		{"`shop`.`ignored`", "succeed", "false", "+0/-0", "0", "0"},
+		{"`shop`.`structDiff`", "succeed", "false", "+0/-0", "0", "0"},
+	}, summaryTableRows(t, inconsistent))
+
+	equal := summaryBlock(t, summary, "Tables with matching structure and data:")
+	require.Equal(t, [][]string{
+		{"`shop`.`empty`", "0", "0"},
+		{"`shop`.`matched`", "3", "3"},
+	}, summaryTableRows(t, equal))
+
+	require.NotContains(t, summary, "equivalent")
+	for _, name := range []string{"empty", "matched", "changed", "missing", "missing2", "ignored", "structDiff", "orders", "items", "late"} {
+		require.Equal(t, 1, strings.Count(summary, "`shop`.`"+name+"`"), "%s is listed once", name)
+	}
+	require.Equal(t, int32(2), r.PassNum)
+	require.Equal(t, int32(3), r.FailedNum)
+	require.Equal(t, int32(2), r.SkippedNum)
+
+	var out bytes.Buffer
+	require.NoError(t, r.Print(&out))
+	require.Contains(t, out.String(), "checksum failed error occurred in `shop`.`orders`")
+	require.Contains(t, out.String(), "`shop`.`items` was not compared")
+	require.Contains(t, out.String(), "`shop`.`late` was not compared")
+	for _, name := range []string{"empty", "matched", "changed", "missing", "missing2", "ignored", "structDiff"} {
+		require.NotContains(t, out.String(), "`shop`.`"+name+"` was not compared")
+	}
+	require.NotContains(t, out.String(), "The rest of tables are all equal")
+}
+
+// TestMarkTableNotComparedClearedByResultAndNormalOutput checks that recording a result clears
+// an earlier not-compared mark and that runs without marked tables keep the normal output.
+func TestMarkTableNotComparedClearedByResultAndNormalOutput(t *testing.T) {
+	redact := dmlog.IsRedactLogEnabled()
+	t.Cleanup(func() { dmlog.SetRedactLog(redact) })
+	dmlog.SetRedactLog(false)
+
+	t.Run("cleared_by_result", func(t *testing.T) {
+		dir := t.TempDir()
+		r := NewReport(&config.TaskConfig{OutputDir: dir})
+		r.Init([]*common.TableDiff{
+			{Schema: "shop", Table: "orders"},
+			{Schema: "shop", Table: "items"},
+		}, nil, nil)
+		r.SetTableStructCheckResult("shop", "orders", true, false, common.AllTableExistFlag)
+		r.SetTableStructCheckResult("shop", "items", true, false, common.AllTableExistFlag)
+		r.MarkTableNotCompared("shop", "orders")
+		r.SetTableMeetError("shop", "orders", errors.New("checksum failed"))
+		r.MarkTableNotCompared("shop", "items")
+		r.SetTableDataCheckResult("shop", "items", true, 0, 0, 2, 2, &chunk.CID{TableIndex: 1, ChunkCnt: 1})
+
+		require.NoError(t, r.CommitSummary())
+		data, err := os.ReadFile(path.Join(dir, "summary.txt"))
+		require.NoError(t, err)
+		summary := string(data)
+		require.Contains(t, summary, "`shop`.`orders`: checksum failed")
+		require.NotContains(t, summary, "The following tables were not compared")
+		equal := summaryBlock(t, summary, "Tables with matching structure and data:")
+		require.Equal(t, [][]string{{"`shop`.`items`", "2", "2"}}, summaryTableRows(t, equal))
+		require.Equal(t, int32(1), r.PassNum)
+		require.Zero(t, r.FailedNum)
+		require.Zero(t, r.SkippedNum)
+	})
+
+	t.Run("all_tables_reported", func(t *testing.T) {
+		dir := t.TempDir()
+		r := NewReport(&config.TaskConfig{OutputDir: dir})
+		r.Init([]*common.TableDiff{
+			{Schema: "shop", Table: "empty"},
+			{Schema: "shop", Table: "matched"},
+		}, nil, nil)
+		r.SetTableStructCheckResult("shop", "empty", true, false, common.AllTableExistFlag)
+		r.SetTableStructCheckResult("shop", "matched", true, false, common.AllTableExistFlag)
+		r.SetTableDataCheckResult("shop", "empty", true, 0, 0, 0, 0, &chunk.CID{TableIndex: 0, ChunkCnt: 1})
+		r.SetTableDataCheckResult("shop", "matched", true, 0, 0, 2, 2, &chunk.CID{TableIndex: 1, ChunkCnt: 1})
+		require.NoError(t, r.CommitSummary())
+		data, err := os.ReadFile(path.Join(dir, "summary.txt"))
+		require.NoError(t, err)
+		summary := string(data)
+		require.Contains(t, summary, "The table structure and data in following tables are equivalent")
+		require.Contains(t, summary, "UPCOUNT")
+		require.NotContains(t, summary, "STRUCTURE EQUALITY")
+		require.NotContains(t, summary, "not compared")
+		require.Equal(t, [][]string{
+			{"`shop`.`empty`", "0", "0"},
+			{"`shop`.`matched`", "2", "2"},
+		}, summaryTableRows(t, summaryBlock(t, summary, "The table structure and data in following tables are equivalent")))
+		require.Equal(t, int32(2), r.PassNum)
+		require.Zero(t, r.FailedNum)
+		require.Zero(t, r.SkippedNum)
+		var out bytes.Buffer
+		require.NoError(t, r.Print(&out))
+		require.Contains(t, out.String(), "A total of 2 table have been compared and all are equal.")
+		require.NotContains(t, out.String(), "not compared")
+	})
+
+	t.Run("structure_only", func(t *testing.T) {
+		dir := t.TempDir()
+		r := NewReport(&config.TaskConfig{OutputDir: dir})
+		r.Init([]*common.TableDiff{
+			{Schema: "shop", Table: "first"},
+			{Schema: "shop", Table: "second"},
+		}, nil, nil)
+		r.SetTableStructCheckResult("shop", "first", true, false, common.AllTableExistFlag)
+		r.SetTableStructCheckResult("shop", "second", true, false, common.AllTableExistFlag)
+		require.NoError(t, r.CommitSummary())
+		data, err := os.ReadFile(path.Join(dir, "summary.txt"))
+		require.NoError(t, err)
+		summary := string(data)
+		require.Contains(t, summary, "The table structure and data in following tables are equivalent")
+		require.NotContains(t, summary, "not compared")
+		require.Equal(t, int32(2), r.PassNum)
+	})
+}
