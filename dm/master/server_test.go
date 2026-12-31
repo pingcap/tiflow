@@ -2166,6 +2166,16 @@ func (t *testMasterSuite) TestGetCfgRedactsTaskTLS() {
 	require.Equal(t.T(), templateBefore, templateAfter)
 }
 
+func TestRedactMemberTOMLPreservesDMCTLExports(t *testing.T) {
+	for _, file := range []string{"get_worker1.toml", "get_worker2.toml", "get_master1.toml"} {
+		raw, err := os.ReadFile(filepath.Join("..", "tests", "dmctl_basic", "conf", file))
+		require.NoError(t, err)
+		got, err := redactMemberTOML(string(raw))
+		require.NoError(t, err)
+		require.Equal(t, string(raw), got, file)
+	}
+}
+
 func (t *testMasterSuite) TestGetCfgRedactsLegacyWorkerTLS() {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
