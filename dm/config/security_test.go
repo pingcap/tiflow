@@ -113,6 +113,65 @@ func (c *testTLSConfig) TestLoadAndClearContent() {
 	c.Require().Greater(len(s.SSLCABytes), 0)
 }
 
+func TestLoadTLSContentRejectsEmptyFiles(t *testing.T) {
+	empty := path.Join(t.TempDir(), "empty.pem")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	for _, s := range []security.Security{{SSLCA: empty}, {SSLCert: empty}, {SSLKey: empty}} {
+		require.ErrorContains(t, s.LoadTLSContent(), "is empty")
+	}
+
+	// Inline content takes precedence. The marker must block file fallback.
+	s := &security.Security{SSLCA: empty, SSLCABase64: "Y2E="}
+	require.NoError(t, s.LoadTLSContent())
+	require.Equal(t, []byte("ca"), s.SSLCABytes)
+	redacted := s.Clone()
+	redacted.RedactTLSContent()
+	require.ErrorContains(t, redacted.LoadTLSContent(), "redacted by get-config")
+}
+
+func TestRedactMixedTLSContent(t *testing.T) {
+	file := path.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(file, []byte("file-ca"), 0o600))
+	s := &security.Security{SSLCA: file, SSLCABase64: "Y2E="}
+	require.NoError(t, s.LoadTLSContent())
+	require.Equal(t, []byte("ca"), s.SSLCABytes)
+	s.RedactTLSContent()
+	require.Equal(t, file, s.SSLCA)
+	require.ErrorContains(t, s.LoadTLSContent(), "redacted by get-config")
+	require.Empty(t, s.SSLCABytes)
+
+	// Explicitly choosing the path works, including after a file-only export.
+	s.SSLCABase64 = ""
+	require.NoError(t, s.LoadTLSContent())
+	s.RedactTLSContent()
+	require.NoError(t, s.LoadTLSContent())
+	require.Equal(t, []byte("file-ca"), s.SSLCABytes)
+}
+
+func TestClearInlineTLSContent(t *testing.T) {
+	original := &security.Security{
+		SSLCA: "ca.pem", SSLCert: "cert.pem", SSLKey: "key.pem",
+		SSLCABytes: []byte("ca"), SSLCertBytes: []byte("cert"), SSLKeyBytes: []byte("key"),
+		SSLCABase64: "Y2E=", SSLCertBase64: "Y2VydA==", SSLKeyBase64: "a2V5",
+	}
+	require.NoError(t, original.CertAllowedCN.Set("client"))
+	redacted := original.Clone()
+	redacted.ClearSSLBytesData()
+	require.Empty(t, redacted.SSLCABytes)
+	require.Empty(t, redacted.SSLCertBytes)
+	require.Empty(t, redacted.SSLKeyBytes)
+	require.Empty(t, redacted.SSLCABase64)
+	require.Empty(t, redacted.SSLCertBase64)
+	require.Empty(t, redacted.SSLKeyBase64)
+	require.Equal(t, original.SSLCA, redacted.SSLCA)
+	require.Equal(t, original.SSLCert, redacted.SSLCert)
+	require.Equal(t, original.SSLKey, redacted.SSLKey)
+	require.Equal(t, original.CertAllowedCN, redacted.CertAllowedCN)
+	require.Equal(t, "a2V5", original.SSLKeyBase64)
+	require.Equal(t, []byte("key"), original.SSLKeyBytes)
+	redacted.ClearSSLBytesData() // also safe for already-empty content
+}
+
 func (c *testTLSConfig) TestTLSTaskConfig() {
 	taskRowStr := fmt.Sprintf(`---
 name: test

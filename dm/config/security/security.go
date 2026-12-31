@@ -47,8 +47,25 @@ func (i *strArray) Set(value string) error {
 	return nil
 }
 
-// LoadTLSContent load all tls config from file or base64 fields.
+// Not valid base64, so even older clients cannot decode it as TLS material.
+const redactedTLS = "<redacted>"
+
+// ValidateTLSContent rejects get-config markers without reading local files.
+func (s *Security) ValidateTLSContent() error {
+	if s == nil {
+		return nil
+	}
+	if s.SSLCABase64 == redactedTLS || s.SSLCertBase64 == redactedTLS || s.SSLKeyBase64 == redactedTLS {
+		return fmt.Errorf("TLS content was redacted by get-config; replace the placeholders with TLS material before reuse")
+	}
+	return nil
+}
+
+// LoadTLSContent loads TLS config from file or base64 fields.
 func (s *Security) LoadTLSContent() error {
+	if err := s.ValidateTLSContent(); err != nil {
+		return err
+	}
 	var firstErr error
 	convertAndAssign := func(source string, convert func(string) ([]byte, error), target *[]byte) {
 		if firstErr != nil {
@@ -74,17 +91,48 @@ func (s *Security) LoadTLSContent() error {
 	convertAndAssign(s.SSLCABase64, base64.StdEncoding.DecodeString, &s.SSLCABytes)
 	convertAndAssign(s.SSLKeyBase64, base64.StdEncoding.DecodeString, &s.SSLKeyBytes)
 	convertAndAssign(s.SSLCertBase64, base64.StdEncoding.DecodeString, &s.SSLCertBytes)
-	convertAndAssign(s.SSLCA, os.ReadFile, &s.SSLCABytes)
-	convertAndAssign(s.SSLKey, os.ReadFile, &s.SSLKeyBytes)
-	convertAndAssign(s.SSLCert, os.ReadFile, &s.SSLCertBytes)
+	convertAndAssign(s.SSLCA, readTLSFile, &s.SSLCABytes)
+	convertAndAssign(s.SSLKey, readTLSFile, &s.SSLKeyBytes)
+	convertAndAssign(s.SSLCert, readTLSFile, &s.SSLCertBytes)
 	return firstErr
 }
 
-// ClearSSLBytesData clear all tls config bytes data.
+func readTLSFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	// An empty file must not turn configured TLS into a plaintext connection.
+	if err == nil && len(data) == 0 {
+		return nil, fmt.Errorf("TLS file %q is empty", path)
+	}
+	return data, err
+}
+
+// ClearSSLBytesData clears inline TLS content in both byte and base64 forms.
+// Certificate paths and allowed common names are preserved.
+// Callers redacting responses must use a copy, not the live configuration.
 func (s *Security) ClearSSLBytesData() {
 	s.SSLCABytes = s.SSLCABytes[:0]
 	s.SSLKeyBytes = s.SSLKeyBytes[:0]
 	s.SSLCertBytes = s.SSLCertBytes[:0]
+	s.SSLCABase64 = ""
+	s.SSLKeyBase64 = ""
+	s.SSLCertBase64 = ""
+}
+
+// RedactTLSContent preserves a marker for explicit base64 even if there is
+// also a path: the file may hold different credentials. Bytes cached from
+// a file alone can still be reloaded from that path.
+func (s *Security) RedactTLSContent() {
+	original := *s
+	s.ClearSSLBytesData()
+	if original.SSLCABase64 != "" || (s.SSLCA == "" && len(original.SSLCABytes) > 0) {
+		s.SSLCABase64 = redactedTLS
+	}
+	if original.SSLCertBase64 != "" || (s.SSLCert == "" && len(original.SSLCertBytes) > 0) {
+		s.SSLCertBase64 = redactedTLS
+	}
+	if original.SSLKeyBase64 != "" || (s.SSLKey == "" && len(original.SSLKeyBytes) > 0) {
+		s.SSLKeyBase64 = redactedTLS
+	}
 }
 
 // Clone returns a deep copy of Security.

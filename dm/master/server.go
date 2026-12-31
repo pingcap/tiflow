@@ -2499,13 +2499,19 @@ func (s *Server) createMasterClientByName(ctx context.Context, name string) (pb.
 	return nil, nil, err
 }
 
+func (s *Server) masterConfigForResponse() (string, error) {
+	cfg := *s.cfg
+	cfg.Security.ClearSSLBytesData()
+	return cfg.Toml()
+}
+
 // GetMasterCfg implements MasterServer.GetMasterCfg.
 func (s *Server) GetMasterCfg(ctx context.Context, req *pb.GetMasterCfgRequest) (*pb.GetMasterCfgResponse, error) {
 	log.L().Info("", zap.Any("payload", req), zap.String("request", "GetMasterCfg"))
 
 	var err error
 	resp := &pb.GetMasterCfgResponse{}
-	resp.Cfg, err = s.cfg.Toml()
+	resp.Cfg, err = s.masterConfigForResponse()
 	return resp, err
 }
 
@@ -2525,15 +2531,14 @@ func (s *Server) GetCfg(ctx context.Context, req *pb.GetCfgRequest) (*pb.GetCfgR
 		sort.Slice(subCfgList, func(i, j int) bool {
 			return subCfgList[i].SourceID < subCfgList[j].SourceID
 		})
-		// For the get-config command, we want to filter out fields that are not easily readable by humans,
-		// such as SSLXXBytes field in `Security` struct
+		// Strip inline TLS content from the response while keeping file paths.
 		taskCfg := config.SubTaskConfigsToTaskConfig(subCfgList...)
-		// ClearSSLBytesData mutates the receiver, and TargetDB aliases the
+		// RedactTLSContent mutates the receiver, and TargetDB aliases the
 		// subtask config's Security, so redact a deep copy only.
 		taskCfg.TargetDB = taskCfg.TargetDB.Clone()
 		taskCfg.TargetDB.Password = config.ObfuscatedPasswordForFeedback
 		if taskCfg.TargetDB.Security != nil {
-			taskCfg.TargetDB.Security.ClearSSLBytesData()
+			taskCfg.TargetDB.Security.RedactTLSContent()
 		}
 		return taskCfg.Redacted().String()
 	}
@@ -2587,7 +2592,7 @@ func (s *Server) GetCfg(ctx context.Context, req *pb.GetCfgRequest) (*pb.GetCfgR
 		cfg = formartAndSortTaskString(subTaskConfigList)
 	case pb.CfgType_MasterType:
 		if req.Name == s.cfg.Name {
-			cfg, err2 = s.cfg.Toml()
+			cfg, err2 = s.masterConfigForResponse()
 			if err2 != nil {
 				resp2.Msg = err2.Error()
 			} else {
@@ -2635,13 +2640,13 @@ func (s *Server) GetCfg(ctx context.Context, req *pb.GetCfgRequest) (*pb.GetCfgR
 
 			return resp2, nil
 		}
-		// ClearSSLBytesData mutates the receiver, and GetSourceCfgByID returns a
+		// RedactTLSContent mutates the receiver, and GetSourceCfgByID returns a
 		// shallow copy that shares Security with the live config, so redact a
 		// deep copy only.
 		sourceCfg.From = *sourceCfg.From.Clone()
 		sourceCfg.From.Password = config.ObfuscatedPasswordForFeedback
 		if sourceCfg.From.Security != nil {
-			sourceCfg.From.Security.ClearSSLBytesData()
+			sourceCfg.From.Security.RedactTLSContent()
 		}
 		cfg, err2 = sourceCfg.Yaml()
 		if err2 != nil {
@@ -2654,6 +2659,13 @@ func (s *Server) GetCfg(ctx context.Context, req *pb.GetCfgRequest) (*pb.GetCfgR
 		return resp2, nil
 	}
 
+	if req.Type == pb.CfgType_MasterType || req.Type == pb.CfgType_WorkerType {
+		cfg, err2 = redactMemberTOML(cfg)
+		if err2 != nil {
+			resp2.Msg = err2.Error()
+			return resp2, nil
+		}
+	}
 	return &pb.GetCfgResponse{
 		Result: true,
 		Cfg:    cfg,

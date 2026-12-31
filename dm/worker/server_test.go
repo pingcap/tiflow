@@ -62,6 +62,18 @@ func TestServer(t *testing.T) {
 	check.TestingT(t)
 }
 
+func TestGetWorkerCfgRedactsInlineTLS(t *testing.T) {
+	cfg := NewConfig()
+	cfg.SSLCA = "ca.pem"
+	cfg.SSLKeyBase64 = "a2V5"
+	server := &Server{cfg: cfg}
+	resp, err := server.GetWorkerCfg(t.Context(), &pb.GetWorkerCfgRequest{})
+	require.NoError(t, err)
+	require.NotContains(t, resp.Cfg, "a2V5")
+	require.Contains(t, resp.Cfg, "ca.pem")
+	require.Equal(t, "a2V5", cfg.SSLKeyBase64)
+}
+
 type testServer struct{}
 
 var _ = check.Suite(&testServer{})
