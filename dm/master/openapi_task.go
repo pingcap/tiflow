@@ -15,7 +15,11 @@
 package master
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/pingcap/tidb/pkg/objstore"
+	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/openapi"
 	"github.com/pingcap/tiflow/dm/pkg/terror"
@@ -43,6 +47,32 @@ func redactTaskDataDir(task openapi.Task) openapi.Task {
 		task.SourceConfig.FullMigrateConf = &result
 	}
 	return task
+}
+
+// Check after restoring exact URL matches. Never persist a partial edit of a
+// masked URL or send its placeholders to storage during prechecks.
+func validateTaskDataDir(task *openapi.Task) error {
+	full := task.SourceConfig.FullMigrateConf
+	if full == nil || full.DataDir == nil {
+		return nil
+	}
+	dir := *full.DataDir
+	if dir == objstore.InvalidURLPlaceholder {
+		return terror.ErrOpenAPICommonError.New("provide a valid data_dir explicitly")
+	}
+	if !strings.Contains(dir, "?") {
+		return nil
+	}
+	u, err := objstore.ParseRawURL(dir)
+	if err != nil || u.Scheme == "" {
+		return err
+	}
+	for _, values := range u.Query() {
+		if slices.Contains(values, ast.RedactedValue) {
+			return terror.ErrOpenAPICommonError.New("provide storage credentials explicitly instead of masked data_dir values")
+		}
+	}
+	return nil
 }
 
 // redactTaskSecurity keeps the shape of the configured TLS material (so that a

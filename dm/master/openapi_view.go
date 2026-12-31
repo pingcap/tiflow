@@ -886,6 +886,10 @@ func (s *Server) DMAPICreateTaskTemplate(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
+	if err := validateTaskDataDir(task); err != nil {
+		_ = c.Error(err)
+		return
+	}
 	if err := task.Adjust(); err != nil {
 		_ = c.Error(err)
 		return
@@ -960,6 +964,10 @@ func (s *Server) DMAPUpdateTaskTemplate(c *gin.Context, taskName string) {
 			return
 		}
 		*task = restoreTaskCredentials(*task, *storedTask)
+	}
+	if err = validateTaskDataDir(task); err != nil {
+		_ = c.Error(err)
+		return
 	}
 	if err = task.Adjust(); err != nil {
 		_ = c.Error(err)

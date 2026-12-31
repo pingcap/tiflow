@@ -118,6 +118,7 @@ func TestTaskDataDirResponseCopies(t *testing.T) {
 			original, err := task.ToJSON()
 			require.NoError(t, err)
 			redacted := redactTaskForResponse(task)
+			require.NotContains(t, *redacted.SourceConfig.FullMigrateConf.DataDir, "password")
 			require.Equal(t, objstore.RedactURL(dataDir), *redacted.SourceConfig.FullMigrateConf.DataDir)
 			require.Equal(t, task, restoreTaskCredentials(redacted, task))
 			require.Equal(t, objstore.RedactURL(dataDir), *redacted.SourceConfig.FullMigrateConf.DataDir)
