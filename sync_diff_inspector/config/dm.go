@@ -113,6 +113,12 @@ func getDMTaskCfgWithSecurity(dmAddr, task string, security *Security) ([]*SubTa
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, errors.New("DM returned HTTP 404 for subtask config; check that dm-master has openapi = true")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.Errorf("DM returned HTTP %d for subtask config", resp.StatusCode)
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
