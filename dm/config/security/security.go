@@ -80,10 +80,19 @@ func (s *Security) LoadTLSContent() error {
 	convertAndAssign(s.SSLCABase64, base64.StdEncoding.DecodeString, &s.SSLCABytes)
 	convertAndAssign(s.SSLKeyBase64, base64.StdEncoding.DecodeString, &s.SSLKeyBytes)
 	convertAndAssign(s.SSLCertBase64, base64.StdEncoding.DecodeString, &s.SSLCertBytes)
-	convertAndAssign(s.SSLCA, os.ReadFile, &s.SSLCABytes)
-	convertAndAssign(s.SSLKey, os.ReadFile, &s.SSLKeyBytes)
-	convertAndAssign(s.SSLCert, os.ReadFile, &s.SSLCertBytes)
+	convertAndAssign(s.SSLCA, readTLSFile, &s.SSLCABytes)
+	convertAndAssign(s.SSLKey, readTLSFile, &s.SSLKeyBytes)
+	convertAndAssign(s.SSLCert, readTLSFile, &s.SSLCertBytes)
 	return firstErr
+}
+
+func readTLSFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	// An empty file must not turn configured TLS into a plaintext connection.
+	if err == nil && len(data) == 0 {
+		return nil, fmt.Errorf("TLS file %q is empty", path)
+	}
+	return data, err
 }
 
 // ClearSSLBytesData clears inline TLS content in both byte and base64 forms.

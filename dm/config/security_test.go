@@ -113,6 +113,23 @@ func (c *testTLSConfig) TestLoadAndClearContent() {
 	c.Require().Greater(len(s.SSLCABytes), 0)
 }
 
+func TestLoadTLSContentRejectsEmptyFiles(t *testing.T) {
+	empty := path.Join(t.TempDir(), "empty.pem")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	for _, s := range []security.Security{{SSLCA: empty}, {SSLCert: empty}, {SSLKey: empty}} {
+		require.ErrorContains(t, s.LoadTLSContent(), "is empty")
+	}
+
+	// Inline content takes precedence until get-config removes it. Reloading
+	// the remaining path must fail instead of silently dropping TLS.
+	s := &security.Security{SSLCA: empty, SSLCABase64: "Y2E="}
+	require.NoError(t, s.LoadTLSContent())
+	require.Equal(t, []byte("ca"), s.SSLCABytes)
+	redacted := s.Clone()
+	redacted.RedactTLSContent()
+	require.ErrorContains(t, redacted.LoadTLSContent(), "is empty")
+}
+
 func TestClearInlineTLSContent(t *testing.T) {
 	original := &security.Security{
 		SSLCA: "ca.pem", SSLCert: "cert.pem", SSLKey: "key.pem",
