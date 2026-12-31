@@ -1601,6 +1601,33 @@ components:
         - "estimate_total_rows"
         - "bps"
         - "progress"
+    ProcessError:
+      type: object
+      description: "Structured DM process error. An error code describes the failure, not whether it is safe to skip."
+      properties:
+        err_code:
+          type: integer
+          format: int32
+        err_class:
+          type: string
+        err_scope:
+          type: string
+        err_level:
+          type: string
+        message:
+          type: string
+        raw_cause:
+          type: string
+        workaround:
+          type: string
+      required:
+        - "err_code"
+        - "err_class"
+        - "err_scope"
+        - "err_level"
+        - "message"
+        - "raw_cause"
+        - "workaround"
     SubTaskStatus:
       type: object
       properties:
@@ -1633,6 +1660,11 @@ components:
         error_msg:
           type: string
           description: "error message when something wrong"
+        errors:
+          type: array
+          description: "Structured process errors, preferring subtask errors over source errors. The legacy error_msg is retained for compatibility."
+          items:
+            $ref: "#/components/schemas/ProcessError"
       required:
         - "name"
         - "source_name"

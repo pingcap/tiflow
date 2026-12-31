@@ -326,6 +326,17 @@ type OperateTaskTableStructureRequest struct {
 // `sql` uses `sql_content`; `upstream` reads the source table; `downstream` reads the routed target table
 type OperateTaskTableStructureRequestSchemaSource string
 
+// Structured DM process error. An error code describes the failure, not whether it is safe to skip.
+type ProcessError struct {
+	ErrClass   string `json:"err_class"`
+	ErrCode    int32  `json:"err_code"`
+	ErrLevel   string `json:"err_level"`
+	ErrScope   string `json:"err_scope"`
+	Message    string `json:"message"`
+	RawCause   string `json:"raw_cause"`
+	Workaround string `json:"workaround"`
+}
+
 // PrometheusTopology defines model for PrometheusTopology.
 type PrometheusTopology struct {
 	Host string `json:"host"`
@@ -504,6 +515,9 @@ type SubTaskStatus struct {
 
 	// error message when something wrong
 	ErrorMsg *string `json:"error_msg,omitempty"`
+
+	// Structured process errors, preferring subtask errors over source errors. The legacy error_msg is retained for compatibility.
+	Errors *[]ProcessError `json:"errors,omitempty"`
 
 	// status of load unit
 	LoadStatus *LoadStatus `json:"load_status,omitempty"`

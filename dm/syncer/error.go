@@ -38,6 +38,20 @@ import (
 	"go.uber.org/zap"
 )
 
+// wrapDDLExecuteError distinguishes a failed DDL job from generic statement
+// execution errors without replacing more specific errors (for example, a
+// cancelled background DDL). Only use it when reporting a DDL execution failure;
+// database retries and special DDL handling must see the original error.
+func (s *Syncer) wrapDDLExecuteError(err error) error {
+	if !s.useDDLErrorCode || !terror.ErrDBExecuteFailed.Equal(err) {
+		return err
+	}
+	// Preserve the failed downstream statement; handleEventError adds the
+	// original upstream SQL and binlog locations separately.
+	ddlErr := terror.ErrSyncerUnitHandleDDLFailed.Delegate(err, terror.Message(err))
+	return terror.WithScope(ddlErr, terror.ScopeDownstream)
+}
+
 // ignoreTrackerDDLError is also same with ignoreDDLError, but in order to keep tracker's table structure same as
 // upstream's, we can't ignore "already exists" errors because already exists doesn't mean same.
 func ignoreTrackerDDLError(err error) bool {

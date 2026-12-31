@@ -894,6 +894,8 @@ func (s *Server) DMAPICreateTaskTemplate(c *gin.Context) {
 		_ = c.Error(terror.WithClass(adjustDBErr, terror.ClassDMMaster))
 		return
 	}
+	// Runtime errors can contain credentials and are not part of a template.
+	task.StatusList = nil
 	if err := ha.PutOpenAPITaskTemplate(s.etcdClient, *task, false); err != nil {
 		_ = c.Error(err)
 		return
@@ -910,6 +912,8 @@ func (s *Server) DMAPIGetTaskTemplateList(c *gin.Context) {
 	}
 	taskList := make([]openapi.Task, len(TaskConfigList))
 	for i, TaskConfig := range TaskConfigList {
+		// Older templates may already contain client-supplied status.
+		TaskConfig.StatusList = nil
 		taskList[i] = redactTaskForResponse(*TaskConfig)
 	}
 	resp := openapi.GetTaskListResponse{Total: len(TaskConfigList), Data: taskList}
@@ -936,6 +940,7 @@ func (s *Server) DMAPIGetTaskTemplate(c *gin.Context, taskName string) {
 		_ = c.Error(terror.ErrOpenAPITaskConfigNotExist.Generate(taskName))
 		return
 	}
+	task.StatusList = nil
 	c.IndentedJSON(http.StatusOK, redactTaskForResponse(*task))
 }
 
@@ -968,6 +973,7 @@ func (s *Server) DMAPUpdateTaskTemplate(c *gin.Context, taskName string) {
 		_ = c.Error(terror.WithClass(adjustDBErr, terror.ClassDMMaster))
 		return
 	}
+	task.StatusList = nil
 	if err := ha.UpdateOpenAPITaskTemplate(s.etcdClient, *task); err != nil {
 		_ = c.Error(err)
 		return
