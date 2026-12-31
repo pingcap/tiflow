@@ -257,16 +257,31 @@ function run() {
 	run_sql "flush logs;" $MYSQL_PORT1 $MYSQL_PASSWORD1
 	run_sql "truncate table incremental_mode.t1;" $MYSQL_PORT1 $MYSQL_PASSWORD1
 
-	sleep 2
-	curl -X GET 127.0.0.1:$MASTER_PORT/apis/${API_VERSION}/status/test >$WORK_DIR/status.log
-	SYNCER_BINLOG=$(cat $WORK_DIR/status.log | sed 's/.*mysql-replica-01.*\"syncerBinlog\":\"\(.*\)\",\"syncerBinlogGtid.*mysql-replica-02.*/\1/g')
-	MASTER_BINLOG=$(cat $WORK_DIR/status.log | sed 's/.*mysql-replica-01.*\"masterBinlog\":\"\(.*\)\",\"masterBinlogGtid.*mysql-replica-02.*/\1/g')
-
-	if [ "$MASTER_BINLOG" != "$SYNCER_BINLOG" ]; then
-		echo "master binlog is not equal to syncer binlog"
-		cat $WORK_DIR/status.log
-		exit 1
-	fi
+	# Wait for the flushed checkpoint, not a matching pair from before rotation.
+	local rotated_file deadline=$((SECONDS + 30))
+	rotated_file=$(get_latest_name "$MYSQL_HOST1" "$MYSQL_PORT1")
+	while true; do
+		curl -fsS --max-time 5 "127.0.0.1:$MASTER_PORT/apis/${API_VERSION}/status/test" >"$WORK_DIR/status.log"
+		if jq -e --arg source "$SOURCE_ID1" --arg task "$TASK_NAME" --arg file "$rotated_file" '
+			select(.result == true) |
+			[.sources[] |
+				select(.result == true and .sourceStatus.source == $source) |
+				.subTaskStatus[] | select(.name == $task) | .sync] |
+			length == 1 and all(.[];
+				(.syncerBinlog | type == "string" and length > 0) and
+				(.masterBinlog | type == "string" and startswith("(" + $file + ", ")) and
+				# A flushed relay filename can outlive a switch to remote streaming.
+				((.syncerBinlog | sub("\\|[0-9]+(?=\\.[0-9]+, [0-9]+\\)$)"; "")) == .masterBinlog))
+		' "$WORK_DIR/status.log" >/dev/null; then
+			break
+		fi
+		if [ "$SECONDS" -ge "$deadline" ]; then
+			echo "timed out waiting for the syncer checkpoint to match the master binlog"
+			cat "$WORK_DIR/status.log"
+			exit 1
+		fi
+		sleep 1
+	done
 
 	export GO_FAILPOINTS=''
 	# stop DM task.
