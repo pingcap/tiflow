@@ -21,6 +21,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/errno"
+	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	tcontext "github.com/pingcap/tiflow/dm/pkg/context"
 	"github.com/pingcap/tiflow/dm/pkg/terror"
@@ -39,6 +40,9 @@ func newMysqlErr(number uint16, message string) *mysql.MySQLError {
 
 func TestWrapDDLExecuteError(t *testing.T) {
 	const ddl = "ALTER TABLE `test`.`t` DROP COLUMN `id`"
+	cfg := &config.SubTaskConfig{Flavor: "mysql"}
+	worker := NewSyncerForDMWorker(cfg, nil, nil)
+	engine := NewSyncer(cfg, nil, nil)
 	for _, message := range []string{
 		"unsupported drop integer primary key",
 		"Information schema is changed during the execution of the statement",
@@ -46,7 +50,7 @@ func TestWrapDDLExecuteError(t *testing.T) {
 		t.Run(message, func(t *testing.T) {
 			cause := newMysqlErr(1105, message)
 			original := terror.WithScope(terror.ErrDBExecuteFailed.Delegate(cause, ddl), terror.ScopeDownstream)
-			wrapped := wrapDDLExecuteError(original)
+			wrapped := worker.wrapDDLExecuteError(original)
 			require.True(t, terror.ErrSyncerUnitHandleDDLFailed.Equal(wrapped))
 			require.Same(t, cause, errors.Cause(wrapped))
 
@@ -57,12 +61,16 @@ func TestWrapDDLExecuteError(t *testing.T) {
 			require.Contains(t, processError.Message, ddl)
 			require.Contains(t, processError.Message, terror.Message(original))
 			require.Equal(t, cause.Error(), processError.RawCause)
-			require.Contains(t, processError.Workaround, "downstream schema")
+			require.Contains(t, processError.Workaround, "schema and data changes have already taken effect downstream")
+			require.Contains(t, processError.Workaround, "replacement will apply those changes")
 			require.Equal(t, unit.IsResumableError(unit.NewProcessError(original)), unit.IsResumableError(processError))
 
-			// The shared database error and DML reporting keep their original code.
-			require.True(t, terror.ErrDBExecuteFailed.Equal(original))
-			require.Equal(t, int32(10006), unit.NewProcessError(original).ErrCode)
+			// The same DDL failure must retain the Engine status contract.
+			engineError := unit.NewProcessError(engine.wrapDDLExecuteError(original))
+			require.Equal(t, unit.NewProcessError(original), engineError)
+			require.Equal(t, int32(10006), engineError.ErrCode)
+			require.Equal(t, "database", engineError.ErrClass)
+			require.Empty(t, engineError.Workaround)
 		})
 	}
 
@@ -76,7 +84,7 @@ func TestWrapDDLExecuteError(t *testing.T) {
 		terror.ErrSyncerCancelledDDL.Generate(ddl),
 		terror.ErrWorkerDDLLockInfoNotFound.Generate("lock"),
 	} {
-		require.Equal(t, err, wrapDDLExecuteError(err))
+		require.Equal(t, err, worker.wrapDDLExecuteError(err))
 	}
 }
 

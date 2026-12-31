@@ -42,8 +42,8 @@ import (
 // execution errors without replacing more specific errors (for example, a
 // cancelled background DDL). Only use it when reporting a DDL execution failure;
 // database retries and special DDL handling must see the original error.
-func wrapDDLExecuteError(err error) error {
-	if !terror.ErrDBExecuteFailed.Equal(err) {
+func (s *Syncer) wrapDDLExecuteError(err error) error {
+	if !s.useDDLErrorCode || !terror.ErrDBExecuteFailed.Equal(err) {
 		return err
 	}
 	// Preserve the failed downstream statement; handleEventError adds the

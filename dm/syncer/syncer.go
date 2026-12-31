@@ -134,10 +134,11 @@ type Syncer struct {
 	// control all goroutines that started in S.Run
 	runWg sync.WaitGroup
 
-	cfg            *config.SubTaskConfig
-	syncCfg        replication.BinlogSyncerConfig
-	cliArgs        *config.TaskCliArgs
-	metricsProxies *metrics.Proxies
+	cfg             *config.SubTaskConfig
+	syncCfg         replication.BinlogSyncerConfig
+	cliArgs         *config.TaskCliArgs
+	metricsProxies  *metrics.Proxies
+	useDDLErrorCode bool
 
 	sgk  *ShardingGroupKeeper    // keeper to keep all sharding (sub) group in this syncer
 	osgk *OptShardingGroupKeeper // optimistic ddl's keeper to keep all sharding (sub) group in this syncer
@@ -274,6 +275,14 @@ type Syncer struct {
 	ddlWorker            *DDLWorker
 	fetchBinlogLogger    *zap.Logger
 	unhandledEventLogger *zap.Logger
+}
+
+// NewSyncerForDMWorker opts standalone DM into DDL-specific error reporting.
+// Other users of NewSyncer, including Dataflow Engine, keep the database error.
+func NewSyncerForDMWorker(cfg *config.SubTaskConfig, etcdClient *clientv3.Client, relay relay.Process) *Syncer {
+	s := NewSyncer(cfg, etcdClient, relay)
+	s.useDDLErrorCode = true
+	return s
 }
 
 // NewSyncer creates a new Syncer.
@@ -1589,7 +1598,7 @@ func (s *Syncer) syncDDL(queueBucket string, db *dbconn.DBConn, ddlJobChan chan 
 		if err != nil {
 			s.execError.Store(err)
 			if !utils.IsContextCanceledError(err) {
-				err = wrapDDLExecuteError(err)
+				err = s.wrapDDLExecuteError(err)
 				err = s.handleEventError(err, ddlJob.startLocation, ddlJob.currentLocation, true, ddlJob.originSQL)
 				s.runFatalChan <- unit.NewProcessError(err)
 			}
