@@ -655,6 +655,9 @@ type TaskFullMigrateConf struct {
 	// Storage directory for full import.
 	//
 	// Notes:
+	// - Responses mask storage credentials. On update, send the exact returned URI to reuse those credentials.
+	// - The substring `xxxxxx` is reserved in query keys and values, including literal credentials. Supply an unmasked URI on creation or when editing the URI.
+	// - Operations returning masked URIs require all DM masters to support restoring them.
 	// - When `import_mode` is `import-into`, this must be a shared storage URI (for example, `s3://bucket/prefix`).
 	// - Local filesystem paths (for example, `/data/...` or `./exported_data`) are rejected when `import_mode` is `import-into`.
 	DataDir *string `json:"data_dir,omitempty"`

@@ -15,8 +15,15 @@
 package master
 
 import (
+	"context"
+	"net/url"
+	"strings"
+
+	"github.com/pingcap/tidb/pkg/objstore"
+	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/openapi"
+	"github.com/pingcap/tiflow/dm/pkg/etcdutil"
 	"github.com/pingcap/tiflow/dm/pkg/terror"
 )
 
@@ -30,7 +37,104 @@ func redactTaskForResponse(task openapi.Task) openapi.Task {
 		full.Security = redactTaskSecurity(full.Security)
 		task.SourceConfig.FullMigrateConf = &full
 	}
+	return redactTaskDataDir(task)
+}
+
+// redactTaskDataDir copies the nested loader settings before changing the URL.
+func redactTaskDataDir(task openapi.Task) openapi.Task {
+	if full := task.SourceConfig.FullMigrateConf; full != nil && full.DataDir != nil {
+		result := *full
+		dataDir := redactTaskDataDirURL(*full.DataDir)
+		result.DataDir = &dataDir
+		task.SourceConfig.FullMigrateConf = &result
+	}
 	return task
+}
+
+func redactTaskDataDirURL(dir string) string {
+	redacted := objstore.RedactURL(dir)
+	u, err := url.Parse(redacted)
+	if err != nil || u.Scheme == "" || u.RawQuery == "" {
+		return redacted
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return objstore.InvalidURLPlaceholder
+	}
+	// Storage redaction can leave userinfo or tokens inside a nested endpoint.
+	// Mask the whole value so partial edits still fail validateTaskDataDir.
+	changed := false
+	for key, values := range query {
+		if !strings.EqualFold(key, "endpoint") {
+			continue
+		}
+		for i, endpoint := range values {
+			if strings.ContainsAny(endpoint, "@?#") {
+				values[i] = ast.RedactedValue
+				changed = true
+			}
+		}
+	}
+	if changed {
+		u.RawQuery = query.Encode()
+		return u.String()
+	}
+	return redacted
+}
+
+const restoreDataDirCapability = "restore-data-dir-v1"
+
+// A GET and a subsequent PUT may reach different leaders. Don't issue a
+// masked URL until every candidate can restore it. Never fall back to raw
+// credentials. Check once per list, and before committing writes that echo a task.
+func (s *Server) checkDataDirSupport(ctx context.Context, tasks ...openapi.Task) error {
+	for _, task := range tasks {
+		full := task.SourceConfig.FullMigrateConf
+		if full == nil || full.DataDir == nil || *full.DataDir == redactTaskDataDirURL(*full.DataDir) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(ctx, etcdutil.DefaultRequestTimeout)
+		defer cancel()
+		ok, err := s.election.AllMembersSupport(ctx, restoreDataDirCapability)
+		if err != nil || !ok {
+			return terror.ErrOpenAPICommonError.New("cannot return masked data_dir until all DM masters support credential restoration")
+		}
+		break
+	}
+	return nil
+}
+
+// Check after restoring exact URL matches. Never persist a partial edit of a
+// masked URL or send its placeholders to storage during prechecks.
+func validateTaskDataDir(task *openapi.Task) error {
+	full := task.SourceConfig.FullMigrateConf
+	if full == nil || full.DataDir == nil {
+		return nil
+	}
+	dir := *full.DataDir
+	if dir == objstore.InvalidURLPlaceholder {
+		return terror.ErrOpenAPICommonError.New("provide a valid data_dir explicitly")
+	}
+	if !strings.Contains(dir, "?") {
+		return nil
+	}
+	u, err := objstore.ParseRawURL(dir)
+	if err != nil {
+		return terror.ErrOpenAPICommonError.New("provide a valid data_dir explicitly")
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return terror.ErrOpenAPICommonError.New("provide a valid data_dir query")
+	}
+	for key, values := range query {
+		for _, value := range values {
+			if !strings.Contains(key, ast.RedactedValue) && !strings.Contains(value, ast.RedactedValue) {
+				continue
+			}
+			return terror.ErrOpenAPICommonError.New("provide storage credentials explicitly instead of masked data_dir values")
+		}
+	}
+	return nil
 }
 
 // redactTaskSecurity keeps the shape of the configured TLS material (so that a
@@ -104,7 +208,14 @@ func restoreTaskCredentials(task, stored openapi.Task) openapi.Task {
 	task.TargetConfig.Security = restoreTaskSecurity(task.TargetConfig.Security, stored.TargetConfig.Security)
 	if task.SourceConfig.FullMigrateConf != nil && stored.SourceConfig.FullMigrateConf != nil {
 		full := *task.SourceConfig.FullMigrateConf
-		full.Security = restoreTaskSecurity(full.Security, stored.SourceConfig.FullMigrateConf.Security)
+		storedFull := stored.SourceConfig.FullMigrateConf
+		// Restore only an exact redacted copy of the stored URL. Never reuse
+		// credentials when the caller changes the storage endpoint or path.
+		if full.DataDir != nil && storedFull.DataDir != nil && *full.DataDir == redactTaskDataDirURL(*storedFull.DataDir) {
+			dataDir := *storedFull.DataDir
+			full.DataDir = &dataDir
+		}
+		full.Security = restoreTaskSecurity(full.Security, storedFull.Security)
 		task.SourceConfig.FullMigrateConf = &full
 	}
 	return task

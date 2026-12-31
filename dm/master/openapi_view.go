@@ -511,6 +511,10 @@ func (s *Server) DMAPIGetTask(c *gin.Context, taskName string, params openapi.DM
 		_ = c.Error(err)
 		return
 	}
+	if err := s.checkDataDirSupport(ctx, *task); err != nil {
+		_ = c.Error(err)
+		return
+	}
 	c.IndentedJSON(http.StatusOK, redactTaskForResponse(*task))
 }
 
@@ -532,6 +536,10 @@ func (s *Server) DMAPIGetTaskList(c *gin.Context, params openapi.DMAPIGetTaskLis
 	ctx := c.Request.Context()
 	taskList, err := s.listTask(ctx, params)
 	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	if err := s.checkDataDirSupport(ctx, taskList...); err != nil {
 		_ = c.Error(err)
 		return
 	}
@@ -843,6 +851,9 @@ func (s *Server) DMAPIConvertTask(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
+	// The converter formats caller-supplied configuration, rather than reading
+	// stored task credentials. The YAML editor submits the returned Task, so
+	// both representations must preserve credentials explicitly supplied by it.
 	c.IndentedJSON(http.StatusOK, openapi.ConverterTaskResponse{Task: *task, TaskConfigFile: taskCfg.String()})
 }
 
@@ -883,6 +894,14 @@ func (s *Server) DMAPICreateTaskTemplate(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
+	if err := validateTaskDataDir(task); err != nil {
+		_ = c.Error(err)
+		return
+	}
+	if err := s.checkDataDirSupport(c.Request.Context(), *task); err != nil {
+		_ = c.Error(err)
+		return
+	}
 	if err := task.Adjust(); err != nil {
 		_ = c.Error(err)
 		return
@@ -914,7 +933,14 @@ func (s *Server) DMAPIGetTaskTemplateList(c *gin.Context) {
 	for i, TaskConfig := range TaskConfigList {
 		// Older templates may already contain client-supplied status.
 		TaskConfig.StatusList = nil
-		taskList[i] = redactTaskForResponse(*TaskConfig)
+		taskList[i] = *TaskConfig
+	}
+	if err := s.checkDataDirSupport(c.Request.Context(), taskList...); err != nil {
+		_ = c.Error(err)
+		return
+	}
+	for i := range taskList {
+		taskList[i] = redactTaskForResponse(taskList[i])
 	}
 	resp := openapi.GetTaskListResponse{Total: len(TaskConfigList), Data: taskList}
 	c.IndentedJSON(http.StatusOK, resp)
@@ -941,6 +967,10 @@ func (s *Server) DMAPIGetTaskTemplate(c *gin.Context, taskName string) {
 		return
 	}
 	task.StatusList = nil
+	if err := s.checkDataDirSupport(c.Request.Context(), *task); err != nil {
+		_ = c.Error(err)
+		return
+	}
 	c.IndentedJSON(http.StatusOK, redactTaskForResponse(*task))
 }
 
@@ -949,6 +979,10 @@ func (s *Server) DMAPUpdateTaskTemplate(c *gin.Context, taskName string) {
 	task := &openapi.Task{}
 	if err := c.Bind(task); err != nil {
 		_ = c.Error(err)
+		return
+	}
+	if task.Name != taskName {
+		_ = c.Error(terror.ErrOpenAPICommonError.New("template name must match the request path"))
 		return
 	}
 	storedTask, err := ha.GetOpenAPITaskTemplate(s.etcdClient, taskName)
@@ -962,6 +996,14 @@ func (s *Server) DMAPUpdateTaskTemplate(c *gin.Context, taskName string) {
 			return
 		}
 		*task = restoreTaskCredentials(*task, *storedTask)
+	}
+	if err = validateTaskDataDir(task); err != nil {
+		_ = c.Error(err)
+		return
+	}
+	if err = s.checkDataDirSupport(c.Request.Context(), *task); err != nil {
+		_ = c.Error(err)
+		return
 	}
 	if err = task.Adjust(); err != nil {
 		_ = c.Error(err)

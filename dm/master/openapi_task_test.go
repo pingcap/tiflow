@@ -24,6 +24,7 @@ import (
 
 	"github.com/golang/mock/gomock"
 	"github.com/pingcap/failpoint"
+	"github.com/pingcap/tidb/pkg/objstore"
 	"github.com/pingcap/tiflow/dm/checker"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/openapi"
@@ -102,6 +103,58 @@ func TestTaskCredentialCopies(t *testing.T) {
 	require.Nil(t, redactTaskForResponse(restored).TargetConfig.Security)
 	require.Nil(t, redactTaskForResponse(restored).SourceConfig.FullMigrateConf)
 	require.Equal(t, task, restoreTaskCredentials(task, openapi.Task{}))
+}
+
+func TestTaskDataDirResponseCopies(t *testing.T) {
+	for _, dataDir := range []string{
+		"s3://bucket/dump?access-key=test-ak&secret-access-key=test-sk",
+		"https://user:password@example.com/dump",
+		"./dumped_data",
+	} {
+		t.Run(dataDir, func(t *testing.T) {
+			task, err := fixtures.GenNoShardOpenAPITaskForTest()
+			require.NoError(t, err)
+			task.SourceConfig.FullMigrateConf.DataDir = &dataDir
+			original, err := task.ToJSON()
+			require.NoError(t, err)
+			redacted := redactTaskForResponse(task)
+			require.NotContains(t, *redacted.SourceConfig.FullMigrateConf.DataDir, "password")
+			require.Equal(t, objstore.RedactURL(dataDir), *redacted.SourceConfig.FullMigrateConf.DataDir)
+			require.Equal(t, task, restoreTaskCredentials(redacted, task))
+			require.Equal(t, objstore.RedactURL(dataDir), *redacted.SourceConfig.FullMigrateConf.DataDir)
+			after, err := task.ToJSON()
+			require.NoError(t, err)
+			require.Equal(t, original, after)
+
+			for _, replacement := range []string{"s3://other/dump?access-key=xxxxxx&secret-access-key=xxxxxx", "s3://bucket/dump?access-key=new-ak&secret-access-key=new-sk", ""} {
+				redacted.SourceConfig.FullMigrateConf.DataDir = &replacement
+				restored := restoreTaskCredentials(redacted, task)
+				require.Equal(t, replacement, *restored.SourceConfig.FullMigrateConf.DataDir)
+			}
+			redacted.SourceConfig.FullMigrateConf.DataDir = nil
+			require.Nil(t, redactTaskForResponse(redacted).SourceConfig.FullMigrateConf.DataDir)
+			require.Nil(t, restoreTaskCredentials(redacted, task).SourceConfig.FullMigrateConf.DataDir)
+		})
+	}
+}
+
+func TestRedactTaskDataDirEndpoints(t *testing.T) {
+	const plain = "s3://bucket/dump?Endpoint=https%3A%2F%2Fexample.com"
+	require.Equal(t, plain, redactTaskDataDirURL(plain))
+	dir := plain + "&Endpoint=https%3A%2F%2Fuser%3Apassword%40example.com&endpoint=https%3A%2F%2Fhost%3Ftoken%3Dsecret"
+	masked := plain + "&Endpoint=xxxxxx&endpoint=xxxxxx"
+	require.Equal(t, masked, redactTaskDataDirURL(dir))
+	require.Equal(t, masked, redactTaskDataDirURL(masked))
+}
+
+func TestReservedDataDirMask(t *testing.T) {
+	task, err := fixtures.GenNoShardOpenAPITaskForTest()
+	require.NoError(t, err)
+	dir := "s3://bucket/dump?secret-access-key=xxxxxx"
+	task.SourceConfig.FullMigrateConf.DataDir = &dir
+	require.ErrorContains(t, validateTaskDataDir(&task), "provide storage credentials explicitly")
+	dir = "s3://bucket/dump?secret-access-key=xxxxx"
+	require.NoError(t, validateTaskDataDir(&task))
 }
 
 func TestValidateTaskCredentialReuse(t *testing.T) {
