@@ -138,6 +138,15 @@ func TestTaskDataDirResponseCopies(t *testing.T) {
 	}
 }
 
+func TestRedactTaskDataDirEndpoints(t *testing.T) {
+	const plain = "s3://bucket/dump?Endpoint=https%3A%2F%2Fexample.com"
+	require.Equal(t, plain, redactTaskDataDirURL(plain))
+	dir := plain + "&Endpoint=https%3A%2F%2Fuser%3Apassword%40example.com&endpoint=https%3A%2F%2Fhost%3Ftoken%3Dsecret"
+	masked := plain + "&Endpoint=xxxxxx&endpoint=xxxxxx"
+	require.Equal(t, masked, redactTaskDataDirURL(dir))
+	require.Equal(t, masked, redactTaskDataDirURL(masked))
+}
+
 func TestValidateTaskCredentialReuse(t *testing.T) {
 	task, err := fixtures.GenNoShardOpenAPITaskForTest()
 	require.NoError(t, err)

@@ -15,6 +15,7 @@
 package master
 
 import (
+	"net/url"
 	"slices"
 	"strings"
 
@@ -42,11 +43,42 @@ func redactTaskForResponse(task openapi.Task) openapi.Task {
 func redactTaskDataDir(task openapi.Task) openapi.Task {
 	if full := task.SourceConfig.FullMigrateConf; full != nil && full.DataDir != nil {
 		result := *full
-		dataDir := objstore.RedactURL(*full.DataDir)
+		dataDir := redactTaskDataDirURL(*full.DataDir)
 		result.DataDir = &dataDir
 		task.SourceConfig.FullMigrateConf = &result
 	}
 	return task
+}
+
+func redactTaskDataDirURL(dir string) string {
+	redacted := objstore.RedactURL(dir)
+	u, err := url.Parse(redacted)
+	if err != nil || u.Scheme == "" || u.RawQuery == "" {
+		return redacted
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return objstore.InvalidURLPlaceholder
+	}
+	// Storage redaction can leave userinfo or tokens inside a nested endpoint.
+	// Mask the whole value so partial edits still fail validateTaskDataDir.
+	changed := false
+	for key, values := range query {
+		if !strings.EqualFold(key, "endpoint") {
+			continue
+		}
+		for i, endpoint := range values {
+			if strings.ContainsAny(endpoint, "@?#") {
+				values[i] = ast.RedactedValue
+				changed = true
+			}
+		}
+	}
+	if changed {
+		u.RawQuery = query.Encode()
+		return u.String()
+	}
+	return redacted
 }
 
 // Check after restoring exact URL matches. Never persist a partial edit of a
@@ -149,7 +181,7 @@ func restoreTaskCredentials(task, stored openapi.Task) openapi.Task {
 		storedFull := stored.SourceConfig.FullMigrateConf
 		// Restore only an exact redacted copy of the stored URL. Never reuse
 		// credentials when the caller changes the storage endpoint or path.
-		if full.DataDir != nil && storedFull.DataDir != nil && *full.DataDir == objstore.RedactURL(*storedFull.DataDir) {
+		if full.DataDir != nil && storedFull.DataDir != nil && *full.DataDir == redactTaskDataDirURL(*storedFull.DataDir) {
 			dataDir := *storedFull.DataDir
 			full.DataDir = &dataDir
 		}

@@ -1042,6 +1042,7 @@ func (s *OpenAPIViewSuite) TestTaskRoundTripKeepsStorageCredentials() {
 	assertRedacted := func() {
 		s.NotContains(result.Recorder.Body.String(), "private-ak")
 		s.NotContains(result.Recorder.Body.String(), "private-sk")
+		s.NotContains(result.Recorder.Body.String(), "private-password")
 	}
 
 	taskURL := "/api/v1/tasks"
@@ -1147,6 +1148,8 @@ func (s *OpenAPIViewSuite) TestTaskRoundTripKeepsStorageCredentials() {
 	s.Require().Equal(http.StatusCreated, result.Code(), result.Recorder.Body.String())
 	s.Equal(oldSubTaskCfg.LoaderConfig.Dir, s1.scheduler.GetSubTaskCfgsByTask(task.Name)[source1Name].LoaderConfig.Dir)
 
+	templateDir := dataDir + "&endpoint=https%3A%2F%2Fuser%3Aprivate-password%40example.com"
+	task.SourceConfig.FullMigrateConf.DataDir = &templateDir
 	result = testutil.NewRequest().Post(templateURL).WithJsonBody(task).GoWithHTTPHandler(s.T(), s1.openapiHandles)
 	s.Equal(http.StatusCreated, result.Code())
 	assertRedacted()
@@ -1158,20 +1161,20 @@ func (s *OpenAPIViewSuite) TestTaskRoundTripKeepsStorageCredentials() {
 	var readTemplate openapi.Task
 	s.NoError(result.UnmarshalBodyToObject(&readTemplate))
 	assertRedacted()
-	s.Equal(maskedDir, *readTemplate.SourceConfig.FullMigrateConf.DataDir)
+	s.Equal("s3://bucket/dump?access-key=xxxxxx&endpoint=xxxxxx&secret-access-key=xxxxxx", *readTemplate.SourceConfig.FullMigrateConf.DataDir)
 	s.Equal(config.ObfuscatedPasswordForFeedback, readTemplate.TargetConfig.Password)
 	readTemplate.SourceConfig.IncrMigrateConf.ReplBatch = &batch
 	result = testutil.NewRequest().Put(templateURL+"/"+task.Name).WithJsonBody(readTemplate).GoWithHTTPHandler(s.T(), s1.openapiHandles)
 	s.Equal(http.StatusOK, result.Code(), result.Recorder.Body.String())
 	assertRedacted()
-	changedPath := "s3://bucket/other?access-key=xxxxxx&secret-access-key=xxxxxx"
+	changedPath := "s3://bucket/other?endpoint=xxxxxx"
 	readTemplate.SourceConfig.FullMigrateConf.DataDir = &changedPath
 	result = testutil.NewRequest().Put(templateURL+"/"+task.Name).WithJsonBody(readTemplate).GoWithHTTPHandler(s.T(), s1.openapiHandles)
 	s.Equal(http.StatusBadRequest, result.Code())
 	s.Contains(result.Recorder.Body.String(), "provide storage credentials explicitly")
 	storedTemplate, err := ha.GetOpenAPITaskTemplate(s1.etcdClient, task.Name)
 	s.NoError(err)
-	s.Equal(dataDir, *storedTemplate.SourceConfig.FullMigrateConf.DataDir)
+	s.Equal(templateDir, *storedTemplate.SourceConfig.FullMigrateConf.DataDir)
 	s.Equal(batch, *storedTemplate.SourceConfig.IncrMigrateConf.ReplBatch)
 	s.Equal(dbCfg.Password, storedTemplate.TargetConfig.Password)
 	s.Equal(task.TargetConfig.Security.SslCaContent, storedTemplate.TargetConfig.Security.SslCaContent)
