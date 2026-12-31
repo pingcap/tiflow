@@ -1003,7 +1003,9 @@ func (s *Server) GetWorkerCfg(ctx context.Context, req *pb.GetWorkerCfgRequest) 
 	var err error
 	resp := &pb.GetWorkerCfgResponse{}
 
-	resp.Cfg, err = s.cfg.Toml()
+	cfg := *s.cfg
+	cfg.Security.ClearSSLBytesData()
+	resp.Cfg, err = cfg.Toml()
 	return resp, err
 }
 

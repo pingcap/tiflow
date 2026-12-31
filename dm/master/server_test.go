@@ -2140,16 +2140,15 @@ func (t *testMasterSuite) TestGetCfgRedactsTaskTLS() {
 	require.True(t.T(), resp.Result, resp.Msg)
 	responseCfg = config.NewTaskConfig()
 	require.NoError(t.T(), responseCfg.RawDecode(resp.Cfg))
-	checkEmpty := func(s *security.Security) {
-		require.NotNil(t.T(), s)
-		require.Empty(t.T(), s.SSLCABytes)
-		require.Empty(t.T(), s.SSLCertBytes)
-		require.Empty(t.T(), s.SSLKeyBytes)
-		require.Empty(t.T(), s.SSLCABase64)
-		require.Empty(t.T(), s.SSLCertBase64)
-		require.Empty(t.T(), s.SSLKeyBase64)
-	}
-	checkEmpty(responseCfg.TargetDB.Security)
+	target := responseCfg.TargetDB.Security
+	require.NotNil(t.T(), target)
+	require.Empty(t.T(), target.SSLCABytes)
+	require.Empty(t.T(), target.SSLCertBytes)
+	require.Empty(t.T(), target.SSLKeyBytes)
+	require.Equal(t.T(), "<redacted>", target.SSLCABase64)
+	require.Equal(t.T(), "<redacted>", target.SSLCertBase64)
+	require.Equal(t.T(), "<redacted>", target.SSLKeyBase64)
+	require.ErrorContains(t.T(), target.LoadTLSContent(), "redacted by get-config")
 	require.NotEmpty(t.T(), responseCfg.Loaders)
 	for _, loader := range responseCfg.Loaders {
 		require.Nil(t.T(), loader.Security)
@@ -2230,6 +2229,7 @@ func (t *testMasterSuite) TestGetCfg() {
 	require.True(t.T(), resp3.Result)
 	require.Equal(t.T(), resp1.Cfg, resp3.Cfg)
 
+	server.cfg.SSLKeyBase64 = "a2V5"
 	req3 := &pb.GetCfgRequest{
 		Name: "dm-master",
 		Type: pb.CfgType_MasterType,
@@ -2238,6 +2238,11 @@ func (t *testMasterSuite) TestGetCfg() {
 	require.NoError(t.T(), err)
 	require.True(t.T(), resp4.Result)
 	require.Contains(t.T(), resp4.Cfg, `name = "dm-master"`)
+	require.NotContains(t.T(), resp4.Cfg, "a2V5")
+	masterResp, err := server.GetMasterCfg(ctx, &pb.GetMasterCfgRequest{})
+	require.NoError(t.T(), err)
+	require.Equal(t.T(), resp4.Cfg, masterResp.Cfg)
+	require.Equal(t.T(), "a2V5", server.cfg.SSLKeyBase64)
 
 	req4 := &pb.GetCfgRequest{
 		Name: "haha",
@@ -3049,11 +3054,7 @@ func TestGetCfgDoesNotWipeSourceTLS(t *testing.T) {
 		User:     "root",
 		Password: "secret",
 		Security: &security.Security{
-			SSLCA: "ca.pem", SSLCert: "cert.pem", SSLKey: "key.pem",
-			SSLCABytes:   []byte("ca"),
-			SSLCertBytes: []byte("cert"),
-			SSLKeyBytes:  []byte("key"),
-			SSLCABase64:  "Y2E=", SSLCertBase64: "Y2VydA==", SSLKeyBase64: "a2V5",
+			SSLCABase64: "Y2E=", SSLCertBase64: "Y2VydA==", SSLKeyBase64: "a2V5",
 		},
 	}
 	require.NoError(t, cfg.From.Security.CertAllowedCN.Set("client"))
@@ -3069,13 +3070,27 @@ func TestGetCfgDoesNotWipeSourceTLS(t *testing.T) {
 	// GetCfg must only redact the response copy, not the live source config.
 	responseCfg, err := config.SourceCfgFromYaml(resp.Cfg)
 	require.NoError(t, err)
-	expected := original.Clone()
-	expected.ClearSSLBytesData()
-	require.Equal(t, expected, responseCfg.From.Security)
-	require.Empty(t, responseCfg.From.Security.SSLCABase64)
-	require.Empty(t, responseCfg.From.Security.SSLCertBase64)
-	require.Empty(t, responseCfg.From.Security.SSLKeyBase64)
+	require.NotNil(t, responseCfg.From.Security)
+	require.Equal(t, "<redacted>", responseCfg.From.Security.SSLCABase64)
+	require.Equal(t, "<redacted>", responseCfg.From.Security.SSLCertBase64)
+	require.Equal(t, "<redacted>", responseCfg.From.Security.SSLKeyBase64)
+	require.Equal(t, original.CertAllowedCN, responseCfg.From.Security.CertAllowedCN)
 	require.Equal(t, config.ObfuscatedPasswordForFeedback, responseCfg.From.Password)
+	// Restoring only the password must not recreate the source without TLS.
+	responseCfg.From.Password = "secret"
+	responseCfg.SourceID = "tls-copy"
+	content, err := responseCfg.Yaml()
+	require.NoError(t, err)
+	created, err := server.OperateSource(ctx, &pb.OperateSourceRequest{
+		Op: pb.SourceOp_StartSource, Config: []string{content},
+	})
+	require.NoError(t, err)
+	require.False(t, created.Result)
+	require.Contains(t, created.Msg, "redacted by get-config")
+	require.Nil(t, server.scheduler.GetSourceCfgByID(responseCfg.SourceID))
+	responseCfg.From.Security = original.Clone()
+	require.NoError(t, responseCfg.From.Security.LoadTLSContent())
+	require.Equal(t, []byte("key"), responseCfg.From.Security.SSLKeyBytes)
 	live := server.scheduler.GetSourceCfgByID(cfg.SourceID)
 	require.Equal(t, original, live.From.Security)
 	require.Equal(t, "secret", live.From.Password)
