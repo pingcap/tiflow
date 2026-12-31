@@ -15,6 +15,7 @@ package checker
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"testing"
@@ -29,6 +30,7 @@ import (
 	"github.com/pingcap/tiflow/dm/ctl/common"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	"github.com/pingcap/tiflow/dm/pkg/cputil"
+	"github.com/pingcap/tiflow/dm/pkg/encrypt"
 	"github.com/pingcap/tiflow/dm/pkg/terror"
 	"github.com/pingcap/tiflow/dm/unit"
 	"github.com/stretchr/testify/require"
@@ -73,6 +75,21 @@ func ignoreExcept(itemMap map[string]struct{}) []string {
 		}
 	}
 	return ignoreCheckingItems
+}
+
+func TestRunCheckOnConfigsTamperedPassword(t *testing.T) {
+	encrypt.InitCipher(make([]byte, 32))
+	t.Cleanup(func() { encrypt.InitCipher(nil) })
+	password, err := encrypt.Encrypt([]byte("password"))
+	require.NoError(t, err)
+	password[len(password)-1] ^= 1
+	cfg := &config.SubTaskConfig{Mode: config.ModeAll}
+	cfg.From.Password = base64.StdEncoding.EncodeToString(password)
+
+	result, err := RunCheckOnConfigs(t.Context(), []*config.SubTaskConfig{cfg}, false, 100, 100)
+	require.Error(t, err)
+	require.True(t, terror.ErrCiphertextContextNotValid.Equal(err), err)
+	require.Nil(t, result)
 }
 
 func TestIgnoreAllCheckingItems(t *testing.T) {

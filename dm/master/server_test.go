@@ -56,6 +56,7 @@ import (
 	"github.com/pingcap/tiflow/dm/pbmock"
 	"github.com/pingcap/tiflow/dm/pkg/conn"
 	"github.com/pingcap/tiflow/dm/pkg/cputil"
+	"github.com/pingcap/tiflow/dm/pkg/encrypt"
 	"github.com/pingcap/tiflow/dm/pkg/etcdutil"
 	"github.com/pingcap/tiflow/dm/pkg/ha"
 	"github.com/pingcap/tiflow/dm/pkg/log"
@@ -157,6 +158,22 @@ type testMasterSuite struct {
 
 	testEtcdCluster *integration.ClusterV3
 	etcdTestCli     *clientv3.Client
+}
+
+func TestEncryptedDBPassword(t *testing.T) {
+	t.Cleanup(func() {
+		encrypt.InitCipher(nil)
+	})
+	encrypt.InitCipher(make([]byte, 32))
+	password, err := utils.Encrypt("password")
+	require.NoError(t, err)
+	cfg := &dbconfig.DBConfig{Password: password}
+
+	encrypt.InitCipher(nil)
+	_, err = GetLatestMeta(t.Context(), mysql.MySQLFlavor, cfg)
+	require.ErrorContains(t, err, "not initialized")
+	err = AdjustTargetDBSessionCfgWithTimeout(t.Context(), cfg, time.Second)
+	require.ErrorContains(t, err, "not initialized")
 }
 
 func TestMasterSuite(t *testing.T) {

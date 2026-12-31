@@ -15,7 +15,10 @@ package config
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -390,6 +393,20 @@ func TestEmbedSampleFile(t *testing.T) {
 	require.Equal(t, SampleSourceConfig, string(data))
 }
 
+func requireLegacyPassword(t *testing.T, key []byte, encoded, plaintext string) {
+	t.Helper()
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	require.NoError(t, err)
+	require.False(t, encrypt.HasAEADPrefix(decoded))
+	require.Len(t, decoded, aes.BlockSize+1+len(plaintext))
+	require.Equal(t, byte('@'), decoded[aes.BlockSize])
+	block, err := aes.NewCipher(key)
+	require.NoError(t, err)
+	decrypted := make([]byte, len(decoded)-aes.BlockSize-1)
+	cipher.NewCFBDecrypter(block, decoded[:aes.BlockSize]).XORKeyStream(decrypted, decoded[aes.BlockSize+1:])
+	require.Equal(t, plaintext, string(decrypted))
+}
+
 func TestSourceYamlForDowngrade(t *testing.T) {
 	originCfg := SourceConfig{
 		SourceID: "mysql-3306",
@@ -412,12 +429,23 @@ func TestSourceYamlForDowngrade(t *testing.T) {
 		encrypt.InitCipher(nil)
 	})
 	encrypt.InitCipher(key)
+	plaintext := originCfg.From.Password
+	originCfg.From.Password, err = utils.Encrypt(plaintext)
+	require.NoError(t, err)
 	content, err = originCfg.YamlForDowngrade()
 	require.NoError(t, err)
 	newCfg = &SourceConfig{}
 	require.NoError(t, yaml.UnmarshalStrict([]byte(content), newCfg))
-	require.NotEqual(t, originCfg.From.Password, newCfg.From.Password)
-	decryptedPass, err := utils.Decrypt(newCfg.From.Password)
-	require.NoError(t, err)
-	require.Equal(t, originCfg.From.Password, decryptedPass)
+	requireLegacyPassword(t, key, newCfg.From.Password, plaintext)
+
+	encrypt.InitCipher(nil)
+	content, err = originCfg.YamlForDowngrade()
+	require.ErrorContains(t, err, "not initialized")
+	require.Empty(t, content)
+
+	encrypt.InitCipher([]byte("invalid"))
+	originCfg.From.Password = plaintext
+	content, err = originCfg.YamlForDowngrade()
+	require.Error(t, err)
+	require.Empty(t, content)
 }

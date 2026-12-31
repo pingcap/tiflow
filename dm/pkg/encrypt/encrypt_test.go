@@ -15,22 +15,12 @@ package encrypt
 
 import (
 	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
-
-func removeChar(input []byte, c byte) []byte {
-	i := 0
-	for _, x := range input {
-		if x != c {
-			input[i] = x
-			i++
-		}
-	}
-	return input[:i]
-}
 
 func TestCipher(t *testing.T) {
 	key := make([]byte, 32)
@@ -42,37 +32,58 @@ func TestCipher(t *testing.T) {
 	})
 	InitCipher(nil)
 	require.IsType(t, &notInitializedCipher{}, defaultCipher)
+	_, err = EncryptLegacy(nil)
+	require.ErrorContains(t, err, "not initialized")
 
 	InitCipher(key)
 	require.IsType(t, &aesCipher{}, defaultCipher)
 
-	plaintext := []byte("a plain text")
+	require.NotEqual(t, ivSep[0], gcmPrefix[aes.BlockSize])
+	for _, password := range []string{"", "a plain text"} {
+		ciphertext, err := Encrypt([]byte(password))
+		require.NoError(t, err)
+		require.True(t, HasAEADPrefix(ciphertext))
+		require.Len(t, ciphertext, len(gcmPrefix)+12+len(password)+16)
 
-	// encrypt
-	ciphertext, err := Encrypt(plaintext)
-	require.NoError(t, err)
+		plaintext, err := Decrypt(ciphertext)
+		require.NoError(t, err)
+		require.Equal(t, password, string(plaintext))
 
-	// decrypt
-	plaintext2, err := Decrypt(ciphertext)
-	require.NoError(t, err)
-	require.Equal(t, plaintext, plaintext2)
+		_, err = Decrypt(ciphertext[:len(gcmPrefix)])
+		require.Error(t, err)
+		mutatedHeader := append([]byte(nil), ciphertext...)
+		mutatedHeader[aes.BlockSize] = ivSep[0]
+		require.True(t, HasAEADPrefix(mutatedHeader))
+		_, err = Decrypt(mutatedHeader)
+		require.Error(t, err)
+		for i := len(gcmPrefix); i < len(ciphertext); i++ {
+			ciphertext[i] ^= 1
+			_, err = Decrypt(ciphertext)
+			require.Error(t, err, "modified byte %d", i)
+			ciphertext[i] ^= 1
+		}
+	}
+}
 
-	// invalid length
-	_, err = Decrypt(ciphertext[:len(ciphertext)-len(plaintext)-1])
-	require.Error(t, err)
-
-	// invalid content
-	_, err = Decrypt(removeChar(ciphertext, ivSep[0]))
-	require.Error(t, err)
-
-	// a special case, we construct a ciphertext that can be decrypted but the
-	// plaintext is not what we want. This is because currently encrypt mechanism
-	// doesn't keep enough information to decide whether the new ciphertext is valid
+func TestDecryptLegacyCFB(t *testing.T) {
+	key := make([]byte, 32)
 	block, err := aes.NewCipher(key)
 	require.NoError(t, err)
-	blockSize := block.BlockSize()
-	require.Greater(t, len(ciphertext), blockSize+2)
-	plaintext3, err := Decrypt(append(ciphertext[1:blockSize+1], append([]byte{ivSep[0]}, ciphertext[blockSize+2:]...)...))
+	iv := make([]byte, aes.BlockSize)
+	plaintext := []byte("legacy password")
+	ciphertext := append(iv, ivSep...)
+	ciphertext = append(ciphertext, plaintext...)
+	body := ciphertext[len(iv)+len(ivSep):]
+	cipher.NewCFBEncrypter(block, iv).XORKeyStream(body, plaintext)
+
+	c := &aesCipher{secretKey: key}
+	got, err := c.Decrypt(ciphertext)
 	require.NoError(t, err)
-	require.NotEqual(t, plaintext, plaintext3)
+	require.Equal(t, plaintext, got)
+
+	_, err = c.Decrypt(iv)
+	require.Error(t, err)
+	ciphertext[len(iv)] = '!'
+	_, err = c.Decrypt(ciphertext)
+	require.Error(t, err)
 }

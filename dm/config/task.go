@@ -1151,8 +1151,11 @@ func checkValidExpr(expr string) error {
 func (c *TaskConfig) YamlForDowngrade() (string, error) {
 	t := NewTaskConfigForDowngrade(c)
 
-	// try to encrypt password
-	t.TargetDB.Password = utils.EncryptOrPlaintext(utils.DecryptOrPlaintext(t.TargetDB.Password))
+	var err error
+	t.TargetDB.Password, err = passwordForDowngrade(t.TargetDB.Password)
+	if err != nil {
+		return "", err
+	}
 
 	// omit default values, so we can ignore them for later marshal
 	t.omitDefaultVals()

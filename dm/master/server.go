@@ -1419,8 +1419,10 @@ func parseSourceConfig(contents []string) ([]*config.SourceConfig, error) {
 // GetLatestMeta gets newest meta(binlog name, pos, gtid) from upstream.
 func GetLatestMeta(ctx context.Context, flavor string, dbConfig *dbconfig.DBConfig) (*config.Meta, error) {
 	cfg := *dbConfig
-	if len(cfg.Password) > 0 {
-		cfg.Password = utils.DecryptOrPlaintext(cfg.Password)
+	var err error
+	cfg.Password, err = utils.DecryptIfEncrypted(cfg.Password)
+	if err != nil {
+		return nil, err
 	}
 
 	fromDB, err := conn.GetUpstreamDB(&cfg)
@@ -1447,8 +1449,10 @@ func AdjustTargetDBSessionCfg(ctx context.Context, dbConfig *dbconfig.DBConfig) 
 
 func AdjustTargetDBSessionCfgWithTimeout(ctx context.Context, dbConfig *dbconfig.DBConfig, timeout time.Duration) error {
 	cfg := *dbConfig
-	if len(cfg.Password) > 0 {
-		cfg.Password = utils.DecryptOrPlaintext(cfg.Password)
+	var err error
+	cfg.Password, err = utils.DecryptIfEncrypted(cfg.Password)
+	if err != nil {
+		return err
 	}
 
 	failpoint.Inject("MockSkipAdjustTargetDB", func() {
