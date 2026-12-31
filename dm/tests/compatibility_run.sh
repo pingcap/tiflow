@@ -28,7 +28,7 @@ echo "run test with current dm-master and previous dm-worker"
 cp $PWD/bin/dm-master.test.current $PWD/bin/dm-master.test
 cp $PWD/bin/dm-worker.test.previous $PWD/bin/dm-worker.test
 
-run "$test_case"
+DM_TEST_PREVIOUS_WORKER=1 run "$test_case"
 
 echo "run test with previous dm-master and current dm-worker"
 cp $PWD/bin/dm-master.test.previous $PWD/bin/dm-master.test
