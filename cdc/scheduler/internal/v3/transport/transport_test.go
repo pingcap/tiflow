@@ -112,6 +112,44 @@ func TestTransUnknownAddr(t *testing.T) {
 	}
 }
 
+func TestTransMissingHeader(t *testing.T) {
+	t.Parallel()
+
+	for _, role := range []Role{SchedulerRole, AgentRole} {
+		t.Run(string(role), func(t *testing.T) {
+			cluster := p2p.NewMockCluster(t, 1)
+			defer cluster.Close()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			changefeedID := model.ChangeFeedID{Namespace: "test", ID: "test"}
+			node := cluster.Nodes["capture-0"]
+			trans, err := NewTransport(ctx, changefeedID, role, node.Server, node.Router)
+			require.NoError(t, err)
+			defer trans.Close()
+
+			topic, _ := p2pTopic(changefeedID, role)
+			client := node.Router.GetClient(node.ID)
+			_, err = client.SendMessage(ctx, topic, &schedulepb.Message{To: node.ID})
+			require.NoError(t, err)
+			valid := &schedulepb.Message{
+				Header: &schedulepb.Message_Header{Version: "test"},
+				To:     node.ID,
+			}
+			seq, err := client.SendMessage(ctx, topic, valid)
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				ack, ok := client.CurrentAck(topic)
+				return ok && ack >= seq
+			}, 5*time.Second, 10*time.Millisecond)
+
+			msgs, err := trans.Recv(ctx)
+			require.NoError(t, err)
+			require.Equal(t, []*schedulepb.Message{valid}, msgs)
+		})
+	}
+}
+
 func TestTransEmptyRecv(t *testing.T) {
 	t.Parallel()
 

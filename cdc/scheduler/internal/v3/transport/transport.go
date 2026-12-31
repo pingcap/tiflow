@@ -102,6 +102,10 @@ func NewTransport(
 		&schedulepb.Message{},
 		func(sender string, messageI interface{}) error {
 			message := messageI.(*schedulepb.Message)
+			// Both scheduler and agent require a header when receiving messages.
+			if message.Header == nil {
+				return nil
+			}
 			trans.mu.Lock()
 			trans.mu.msgBuf = append(trans.mu.msgBuf, message)
 			trans.mu.Unlock()
