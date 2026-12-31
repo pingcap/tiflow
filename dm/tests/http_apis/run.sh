@@ -136,8 +136,11 @@ function run() {
 cleanup_data http_apis
 cleanup_process
 
-test_openapi_disabled default
-test_openapi_disabled false
+# Previous masters always registered the gateway, even with OpenAPI off.
+if [ "${DM_TEST_PREVIOUS_MASTER:-}" != 1 ]; then
+	test_openapi_disabled default
+	test_openapi_disabled false
+fi
 run $*
 
 cleanup_process
