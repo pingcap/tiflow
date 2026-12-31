@@ -380,7 +380,7 @@ func (tr *Tracker) GetCreateTable(ctx context.Context, table *filter.Table) (str
 		return "", err
 	}
 	result := bytes.NewBuffer(make([]byte, 0, 512))
-	err = executor.ConstructResultOfShowCreateTable(tr.se, tableInfo, autoid.Allocators{}, result)
+	err = executor.ConstructResultOfShowCreateTable(tr.se, ast.NewCIStr(table.Schema), tableInfo, autoid.Allocators{}, result)
 	if err != nil {
 		return "", err
 	}

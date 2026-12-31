@@ -270,6 +270,7 @@ function run_target_table_not_empty_resume_test() {
 function run() {
 	# start full TiDB cluster (PD + TiKV + TiDB) for import-into mode
 	run_downstream_cluster $WORK_DIR
+	allow_minio_endpoint "$S3_ENDPOINT"
 
 	# start dm master and worker
 	run_dm_master $WORK_DIR/master $MASTER_PORT $cur/conf/dm-master.toml

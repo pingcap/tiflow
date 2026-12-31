@@ -184,6 +184,7 @@ function run() {
 
 	if [ "${NEXT_GEN:-}" = "1" ]; then
 		# Use import-into mode with existing MinIO for S3 storage.
+		allow_minio_endpoint "$MINIO_ADDR"
 		S3_DIR="s3://next-gen-test/many_tables_dump?endpoint=http://${MINIO_ADDR}\&access_key=${MINIO_ACCESS_KEY}\&secret_access_key=${MINIO_SECRET_KEY}\&force_path_style=true"
 		cp $cur/conf/dm-task-2-nextgen.yaml $WORK_DIR/dm-task-2.yaml
 		sed -i "s#dir: placeholder#dir: $S3_DIR#g" $WORK_DIR/dm-task-2.yaml

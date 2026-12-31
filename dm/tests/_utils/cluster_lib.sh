@@ -62,6 +62,22 @@ run_tidb_server() {
 	"$CUR_CLUSTER_LIB/run_tidb_server" "$@"
 }
 
+# IMPORT INTO checks explicit storage endpoints by host, without the port.
+# Older TiDB builds do not expose the allowlist variable.
+allow_minio_endpoint() {
+	local host=${1%:*} setting
+	if [[ ! $host =~ ^[a-zA-Z0-9_.-]+$ ]]; then
+		echo "Invalid MinIO host" >&2
+		return 1
+	fi
+	setting=$(mysql -uroot -h127.0.0.1 -P"$TIDB_PORT" -Nse \
+		"SHOW GLOBAL VARIABLES WHERE Variable_name = 'tidb_cloud_storage_allowed_endpoints'")
+	if [[ -n $setting ]]; then
+		mysql -uroot -h127.0.0.1 -P"$TIDB_PORT" -e \
+			"SET GLOBAL tidb_cloud_storage_allowed_endpoints = '$host'"
+	fi
+}
+
 # Start a full downstream cluster (PD + TiKV + TiDB).
 # Classic: single PD + TiKV + TiDB.
 # Next-gen: MinIO + PD + TiKV + tikv-worker + SYSTEM TiDB + user TiDB.

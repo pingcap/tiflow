@@ -172,6 +172,26 @@ func TestDDL(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestGetCreateTableForeignKeySchema(t *testing.T) {
+	ctx := context.Background()
+	p := parser.New()
+	tracker, err := NewTestTracker(ctx, "test-tracker", nil, dlog.L())
+	require.NoError(t, err)
+	defer tracker.Close()
+
+	for _, sql := range []string{"create database child_db", "create database parent_db"} {
+		require.NoError(t, tracker.Exec(ctx, "", parseSQL(t, p, sql)))
+	}
+	require.NoError(t, tracker.Exec(ctx, "child_db", parseSQL(t, p, "create table local_parent (id int primary key)")))
+	require.NoError(t, tracker.Exec(ctx, "parent_db", parseSQL(t, p, "create table remote_parent (id int primary key)")))
+	require.NoError(t, tracker.Exec(ctx, "child_db", parseSQL(t, p, "create table child (id int primary key, local_id int, remote_id int, constraint fk_local foreign key (local_id) references local_parent(id), constraint fk_remote foreign key (remote_id) references parent_db.remote_parent(id))")))
+
+	sql, err := tracker.GetCreateTable(ctx, &filter.Table{Schema: "child_db", Name: "child"})
+	require.NoError(t, err)
+	require.Contains(t, sql, "REFERENCES `local_parent` (`id`)")
+	require.Contains(t, sql, "REFERENCES `parent_db`.`remote_parent` (`id`)")
+}
+
 func TestGetSingleColumnIndices(t *testing.T) {
 	ctx := context.Background()
 	p := parser.New()
