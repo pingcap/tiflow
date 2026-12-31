@@ -14,6 +14,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,7 +24,7 @@ import (
 	"github.com/pingcap/tiflow/dm/tests/utils"
 )
 
-// use show-ddl-locks request to test DM-master is online
+// Require a successful ListMember response from the TLS HTTP gateway.
 func main() {
 	addr := os.Args[1]
 	sslCA := ""
@@ -56,6 +57,19 @@ func main() {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		utils.ExitWithError(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		utils.ExitWithError(fmt.Errorf("gateway returned HTTP %d: %s", resp.StatusCode, body))
+	}
+	var result struct {
+		Result  bool              `json:"result"`
+		Members []json.RawMessage `json:"members"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		utils.ExitWithError(err)
+	}
+	if !result.Result || len(result.Members) == 0 {
+		utils.ExitWithError(fmt.Errorf("invalid ListMember response: %s", body))
 	}
 	fmt.Println(string(body))
 }

@@ -1,4 +1,6 @@
 # DM-Master6 Configuration.
+# This case exercises the legacy HTTP gateway.
+openapi = true
 name = "master6"
 master-addr = ":8761"
 advertise-addr = "127.0.0.1:8761"
