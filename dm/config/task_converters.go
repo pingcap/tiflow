@@ -833,6 +833,13 @@ func projectTargetSession(session map[string]string) *openapi.TaskTargetSession 
 
 // TaskConfigToOpenAPITask converts TaskConfig to an openapi task.
 func TaskConfigToOpenAPITask(c *TaskConfig, sourceCfgMap map[string]*SourceConfig) (*openapi.Task, error) {
+	// Conversion only copies TLS bytes. Do not silently discard a get-config
+	// marker or try to load user-supplied paths on the master.
+	if c.TargetDB != nil {
+		if err := c.TargetDB.Security.ValidateTLSContent(); err != nil {
+			return nil, err
+		}
+	}
 	cfgs := make(map[string]dbconfig.DBConfig)
 	for _, source := range c.MySQLInstances {
 		if cfg, ok := sourceCfgMap[source.SourceID]; ok {

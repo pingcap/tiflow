@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/deepmap/oapi-codegen/pkg/testutil"
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/golang/mock/gomock"
 	"github.com/pingcap/errors"
@@ -51,6 +52,7 @@ import (
 	"github.com/pingcap/tiflow/dm/master/scheduler"
 	"github.com/pingcap/tiflow/dm/master/shardddl"
 	"github.com/pingcap/tiflow/dm/master/workerrpc"
+	"github.com/pingcap/tiflow/dm/openapi"
 	"github.com/pingcap/tiflow/dm/openapi/fixtures"
 	"github.com/pingcap/tiflow/dm/pb"
 	"github.com/pingcap/tiflow/dm/pbmock"
@@ -2106,10 +2108,9 @@ func (t *testMasterSuite) TestGetCfgRedactsTaskTLS() {
 	require.NoError(t.T(), responseCfg.RawDecode(resp.Cfg))
 	expected := original.Clone()
 	expected.ClearSSLBytesData()
+	expected.SSLCABase64, expected.SSLCertBase64, expected.SSLKeyBase64 = "<redacted>", "<redacted>", "<redacted>"
 	require.Equal(t.T(), expected, responseCfg.TargetDB.Security)
-	require.Empty(t.T(), responseCfg.TargetDB.Security.SSLCABase64)
-	require.Empty(t.T(), responseCfg.TargetDB.Security.SSLCertBase64)
-	require.Empty(t.T(), responseCfg.TargetDB.Security.SSLKeyBase64)
+	require.ErrorContains(t.T(), responseCfg.TargetDB.Security.LoadTLSContent(), "redacted by get-config")
 	require.Equal(t.T(), config.ObfuscatedPasswordForFeedback, responseCfg.TargetDB.Password)
 	require.NotEmpty(t.T(), responseCfg.Loaders)
 	for _, loader := range responseCfg.Loaders {
@@ -2149,6 +2150,13 @@ func (t *testMasterSuite) TestGetCfgRedactsTaskTLS() {
 	require.Equal(t.T(), "<redacted>", target.SSLCertBase64)
 	require.Equal(t.T(), "<redacted>", target.SSLKeyBase64)
 	require.ErrorContains(t.T(), target.LoadTLSContent(), "redacted by get-config")
+	// Converting this exported YAML must not turn it into a plaintext task.
+	require.NoError(t.T(), server.InitOpenAPIHandles(nil))
+	result := testutil.NewRequest().Post("/api/v1/tasks/converters").
+		WithJsonBody(openapi.ConverterTaskRequest{TaskConfigFile: &resp.Cfg}).
+		GoWithHTTPHandler(t.T(), server.openapiHandles)
+	require.Equal(t.T(), http.StatusBadRequest, result.Code(), result.Recorder.Body.String())
+	require.Contains(t.T(), result.Recorder.Body.String(), "redacted by get-config")
 	require.NotEmpty(t.T(), responseCfg.Loaders)
 	for _, loader := range responseCfg.Loaders {
 		require.Nil(t.T(), loader.Security)
@@ -2156,6 +2164,45 @@ func (t *testMasterSuite) TestGetCfgRedactsTaskTLS() {
 	templateAfter, err := ha.GetOpenAPITaskTemplate(t.etcdTestCli, task.Name)
 	require.NoError(t.T(), err)
 	require.Equal(t.T(), templateBefore, templateAfter)
+}
+
+func (t *testMasterSuite) TestGetCfgRedactsLegacyWorkerTLS() {
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer t.clearSchedulerEnv(cancel, &wg)
+	server := testDefaultMasterServer(t.T())
+	sources, workers := defaultWorkerSource()
+	ctrl := gomock.NewController(t.T())
+	client := pbmock.NewMockWorkerClient(ctrl)
+	clients := map[string]workerrpc.Client{workers[0]: newMockRPCClient(client)}
+	server.scheduler, _ = t.testMockScheduler(ctx, &wg, sources[:1], workers[:1], "", clients)
+	defer server.scheduler.Close()
+	server.etcdClient = t.etcdTestCli
+
+	const legacy = `name = "old-worker"
+ssl-ca = "ca.pem"
+ssl-ca-base64 = "Y2E="
+ssl-cert-base64 = "Y2VydA=="
+ssl-key-base64 = "a2V5"
+ssl-ca-bytes = [99, 97]
+ssl-cert-bytes = [99, 101, 114, 116]
+ssl-key-bytes = [107, 101, 121]`
+	for _, raw := range []string{legacy, `ssl-key-base64 = "secret`} {
+		client.EXPECT().GetWorkerCfg(gomock.Any(), &pb.GetWorkerCfgRequest{}).Return(&pb.GetWorkerCfgResponse{Cfg: raw}, nil)
+		resp, err := server.GetCfg(ctx, &pb.GetCfgRequest{Name: workers[0], Type: pb.CfgType_WorkerType})
+		require.NoError(t.T(), err)
+		if raw != legacy {
+			require.False(t.T(), resp.Result)
+			require.Empty(t.T(), resp.Cfg)
+			require.NotContains(t.T(), resp.Msg, "secret")
+			continue
+		}
+		require.True(t.T(), resp.Result, resp.Msg)
+		require.Contains(t.T(), resp.Cfg, `name = "old-worker"`)
+		require.Contains(t.T(), resp.Cfg, `ssl-ca = "ca.pem"`)
+		require.NotContains(t.T(), resp.Cfg, "-base64")
+		require.NotContains(t.T(), resp.Cfg, "-bytes")
+	}
 }
 
 func (t *testMasterSuite) TestGetCfg() {
@@ -2243,6 +2290,12 @@ func (t *testMasterSuite) TestGetCfg() {
 	require.NoError(t.T(), err)
 	require.Equal(t.T(), resp4.Cfg, masterResp.Cfg)
 	require.Equal(t.T(), "a2V5", server.cfg.SSLKeyBase64)
+	legacyMaster, err := server.cfg.Toml()
+	require.NoError(t.T(), err)
+	forwarded, err := redactMemberTOML(legacyMaster)
+	require.NoError(t.T(), err)
+	require.NotContains(t.T(), forwarded, "a2V5")
+	require.Contains(t.T(), forwarded, `name = "dm-master"`)
 
 	req4 := &pb.GetCfgRequest{
 		Name: "haha",

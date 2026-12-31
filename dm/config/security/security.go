@@ -50,10 +50,21 @@ func (i *strArray) Set(value string) error {
 // Not valid base64, so even older clients cannot decode it as TLS material.
 const redactedTLS = "<redacted>"
 
-// LoadTLSContent loads TLS config from file or base64 fields.
-func (s *Security) LoadTLSContent() error {
+// ValidateTLSContent rejects get-config markers without reading local files.
+func (s *Security) ValidateTLSContent() error {
+	if s == nil {
+		return nil
+	}
 	if s.SSLCABase64 == redactedTLS || s.SSLCertBase64 == redactedTLS || s.SSLKeyBase64 == redactedTLS {
 		return fmt.Errorf("TLS content was redacted by get-config; replace the placeholders with TLS material before reuse")
+	}
+	return nil
+}
+
+// LoadTLSContent loads TLS config from file or base64 fields.
+func (s *Security) LoadTLSContent() error {
+	if err := s.ValidateTLSContent(); err != nil {
+		return err
 	}
 	var firstErr error
 	convertAndAssign := func(source string, convert func(string) ([]byte, error), target *[]byte) {
@@ -107,18 +118,19 @@ func (s *Security) ClearSSLBytesData() {
 	s.SSLCertBase64 = ""
 }
 
-// RedactTLSContent marks inline-only fields so resubmitting get-config output
-// cannot silently disable TLS. File-backed fields can be loaded again.
+// RedactTLSContent preserves a marker for explicit base64 even if there is
+// also a path: the file may hold different credentials. Bytes cached from
+// a file alone can still be reloaded from that path.
 func (s *Security) RedactTLSContent() {
 	original := *s
 	s.ClearSSLBytesData()
-	if s.SSLCA == "" && (original.SSLCABase64 != "" || len(original.SSLCABytes) > 0) {
+	if original.SSLCABase64 != "" || (s.SSLCA == "" && len(original.SSLCABytes) > 0) {
 		s.SSLCABase64 = redactedTLS
 	}
-	if s.SSLCert == "" && (original.SSLCertBase64 != "" || len(original.SSLCertBytes) > 0) {
+	if original.SSLCertBase64 != "" || (s.SSLCert == "" && len(original.SSLCertBytes) > 0) {
 		s.SSLCertBase64 = redactedTLS
 	}
-	if s.SSLKey == "" && (original.SSLKeyBase64 != "" || len(original.SSLKeyBytes) > 0) {
+	if original.SSLKeyBase64 != "" || (s.SSLKey == "" && len(original.SSLKeyBytes) > 0) {
 		s.SSLKeyBase64 = redactedTLS
 	}
 }

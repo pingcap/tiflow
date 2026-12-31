@@ -169,6 +169,27 @@ func (c *Config) Toml() (string, error) {
 	return b.String(), nil
 }
 
+// redactMemberTOML also protects replies from pre-upgrade masters and workers.
+// Both embed Security at the top level. Preserve other member-specific fields
+// and never include the input or a decoder diagnostic in a returned error.
+func redactMemberTOML(raw string) (string, error) {
+	var fields map[string]any
+	if _, err := toml.Decode(raw, &fields); err != nil {
+		return "", fmt.Errorf("invalid member configuration")
+	}
+	for key := range fields {
+		switch strings.ToLower(key) {
+		case "ssl-ca-bytes", "ssl-cert-bytes", "ssl-key-bytes", "ssl-ca-base64", "ssl-cert-base64", "ssl-key-base64":
+			delete(fields, key)
+		}
+	}
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(fields); err != nil {
+		return "", fmt.Errorf("cannot encode redacted member configuration")
+	}
+	return buf.String(), nil
+}
+
 // Parse parses flag definitions from the argument list.
 func (c *Config) Parse(arguments []string) error {
 	// Parse first to get config file.

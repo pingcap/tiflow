@@ -2658,6 +2658,13 @@ func (s *Server) GetCfg(ctx context.Context, req *pb.GetCfgRequest) (*pb.GetCfgR
 		return resp2, nil
 	}
 
+	if req.Type == pb.CfgType_MasterType || req.Type == pb.CfgType_WorkerType {
+		cfg, err2 = redactMemberTOML(cfg)
+		if err2 != nil {
+			resp2.Msg = err2.Error()
+			return resp2, nil
+		}
+	}
 	return &pb.GetCfgResponse{
 		Result: true,
 		Cfg:    cfg,
