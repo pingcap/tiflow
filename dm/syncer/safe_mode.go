@@ -41,50 +41,54 @@ func (s *Syncer) enableSafeModeInitializationPhase(tctx *tcontext.Context) {
 
 	s.safeMode.Reset(tctx) // in initialization phase, reset first
 
-	// cliArgs has higher priority than config
-	if s.cliArgs != nil && s.cliArgs.SafeModeDuration != "" {
-		s.enableSafeModeByTaskCliArgs(tctx)
-		return
-	}
-
-	if s.cfg.SafeMode {
-		//nolint:errcheck
-		s.safeMode.Add(tctx, 1) // add 1 but has no corresponding -1, so keeps enabled
-		s.tctx.L().Info("enable safe-mode by config")
-	}
-
+	// 1. Task-level safe-mode: cliArgs overrides config (`safe-mode` and `safe-mode-duration`).
 	var duration time.Duration
-	initPhaseSeconds := s.cfg.SafeModeDuration
-
-	failpoint.Inject("SafeModeInitPhaseSeconds", func(val failpoint.Value) {
-		initPhaseSeconds = val.(string)
-		s.tctx.L().Info("set initPhaseSeconds", zap.String("failpoint", "SafeModeInitPhaseSeconds"), zap.String("value", initPhaseSeconds))
-	})
-	if initPhaseSeconds == "" {
-		duration = time.Second * time.Duration(2*s.cfg.CheckpointFlushInterval)
+	useCliArgs := s.cliArgs != nil && s.cliArgs.SafeModeDuration != ""
+	if useCliArgs {
+		s.enableSafeModeByTaskCliArgs(tctx)
 	} else {
-		duration, err = time.ParseDuration(initPhaseSeconds)
-		if err != nil {
-			s.tctx.L().Error("enable safe-mode failed due to duration parse failed", zap.String("duration", initPhaseSeconds))
-			return
+		if s.cfg.SafeMode {
+			//nolint:errcheck
+			s.safeMode.Add(tctx, 1) // add 1 but has no corresponding -1, so keeps enabled
+			s.tctx.L().Info("enable safe-mode by config")
+		}
+
+		initPhaseSeconds := s.cfg.SafeModeDuration
+		failpoint.Inject("SafeModeInitPhaseSeconds", func(val failpoint.Value) {
+			initPhaseSeconds = val.(string)
+			s.tctx.L().Info("set initPhaseSeconds", zap.String("failpoint", "SafeModeInitPhaseSeconds"), zap.String("value", initPhaseSeconds))
+		})
+		if initPhaseSeconds == "" {
+			duration = time.Second * time.Duration(2*s.cfg.CheckpointFlushInterval)
+		} else {
+			duration, err = time.ParseDuration(initPhaseSeconds)
+			if err != nil {
+				s.tctx.L().Error("enable safe-mode failed due to duration parse failed", zap.String("duration", initPhaseSeconds))
+				return
+			}
 		}
 	}
-	exitPoint := s.checkpoint.SafeModeExitPoint()
+
+	// 2. Reconcile persisted SafeModeExitPoint (always, since syncer.Run always -1 when passing it).
+	var exitPoint *binlog.Location
+	if s.checkpoint != nil {
+		exitPoint = s.checkpoint.SafeModeExitPoint()
+	}
 	if exitPoint != nil {
 		beginLocation := s.checkpoint.GlobalPoint()
 		s.tctx.L().Info("compare exitPoint and beginLocation", zap.Stringer("exitPoint", exitPoint), zap.Stringer("beginLocation", beginLocation))
-		if binlog.CompareLocation(*exitPoint, beginLocation, s.cfg.EnableGTID) == 0 {
-			s.tctx.L().Info("exitPoint equal to beginLocation, so disable the safe mode")
+		if binlog.CompareLocation(*exitPoint, beginLocation, s.cfg.EnableGTID) <= 0 {
+			s.tctx.L().Info("exitPoint is not after beginLocation, clear safeModeExitPoint")
 			s.checkpoint.SaveSafeModeExitPoint(nil)
 			// must flush here to avoid the following situation:
 			// 1. quit safe mode
 			// 2. push forward and replicate some sqls after safeModeExitPoint to downstream
 			// 3. quit because of network error, fail to flush global checkpoint and new safeModeExitPoint to downstream
 			// 4. restart again, quit safe mode at safeModeExitPoint, but some sqls after this location have already been replicated to the downstream
-			err = s.checkpoint.FlushSafeModeExitPoint(s.runCtx)
+			err = s.checkpoint.FlushSafeModeExitPoint(tctx)
 			return
 		}
-		if duration == 0 {
+		if !useCliArgs && duration == 0 {
 			err = terror.ErrSyncerReprocessWithSafeModeFail.Generate()
 			s.tctx.L().Error("safe-mode-duration=0 is conflict with that exitPoint not equal to beginLocation", zap.Error(err))
 			return
@@ -92,28 +96,35 @@ func (s *Syncer) enableSafeModeInitializationPhase(tctx *tcontext.Context) {
 		//nolint:errcheck
 		s.safeMode.Add(tctx, 1) // enable and will revert after pass SafeModeExitLoc
 		s.tctx.L().Info("enable safe-mode for safe mode exit point, will exit at", zap.Stringer("location", *exitPoint))
-	} else {
-		s.tctx.L().Info("enable safe-mode because of task initialization", zap.Duration("duration", duration))
+		return
+	}
 
-		if duration > 0 {
-			//nolint:errcheck
-			s.safeMode.Add(tctx, 1) // enable and will revert after 2 * CheckpointFlushInterval
-			go func() {
-				defer func() {
-					err2 := s.safeMode.Add(tctx, -1)
-					if err2 != nil {
-						s.runFatalChan <- unit.NewProcessError(err2)
-					}
-					if !s.safeMode.Enable() {
-						s.tctx.L().Info("disable safe-mode after task initialization finished")
-					}
-				}()
+	// 3. No persisted SafeModeExitPoint: fall back to config wall-clock init timer.
+	if useCliArgs {
+		return
+	}
+	s.tctx.L().Info("enable safe-mode because of task initialization", zap.Duration("duration", duration))
 
-				select {
-				case <-tctx.Context().Done():
-				case <-time.After(duration):
+	if duration > 0 {
+		//nolint:errcheck
+		s.safeMode.Add(tctx, 1) // enable and will revert after 2 * CheckpointFlushInterval
+		s.runWg.Add(1)
+		go func() {
+			defer s.runWg.Done()
+			defer func() {
+				err2 := s.safeMode.Add(tctx, -1)
+				if err2 != nil {
+					s.runFatalChan <- unit.NewProcessError(err2)
+				}
+				if !s.safeMode.Enable() {
+					s.tctx.L().Info("disable safe-mode after task initialization finished")
 				}
 			}()
-		}
+
+			select {
+			case <-tctx.Context().Done():
+			case <-time.After(duration):
+			}
+		}()
 	}
 }
