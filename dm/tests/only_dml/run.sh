@@ -46,6 +46,9 @@ function run() {
 
 	run_sql_file $cur/data/db1.prepare.sql $MYSQL_HOST1 $MYSQL_PORT1 $MYSQL_PASSWORD1
 	check_contains 'Query OK, 1 row affected'
+	# Keep DROP before RESET so it does not shift the test's GTID sequence.
+	MYSQL_PWD="$MYSQL_PASSWORD2" mysql -uroot -h"$MYSQL_HOST2" -P"$MYSQL_PORT2" -e 'DROP DATABASE IF EXISTS `only_dml`'
+	mysql_binlog reset "$MYSQL_HOST2" "$MYSQL_PORT2" "$MYSQL_PASSWORD2"
 	run_sql_file $cur/data/db2.prepare.sql $MYSQL_HOST2 $MYSQL_PORT2 $MYSQL_PASSWORD2
 	check_contains 'Query OK, 1 row affected'
 

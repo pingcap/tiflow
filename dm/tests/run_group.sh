@@ -45,6 +45,13 @@ groups=(
 	"tls"
 )
 
+# Temporary diagnostics for the optional 8.4 job only. A gh-ost failure
+# must not prevent the other six cases after online_ddl from running.
+if [[ ${JOB_NAME:-} == "pingcap/tiflow/staging/pull_dm_integration_test_mysql84" ]]; then
+	export DM_MYSQL84_TRIAL=1
+	groups[5]="${groups[5]/online_ddl /} online_ddl"
+fi
+
 # Get other cases not in groups, to avoid missing any case
 others=()
 for script in "$CUR"/*/run.sh; do

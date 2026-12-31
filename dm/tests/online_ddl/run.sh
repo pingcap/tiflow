@@ -6,6 +6,21 @@ cur=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source $cur/../_utils/test_prepare
 WORK_DIR=$TEST_DIR/$TEST_NAME
 
+# Temporary equivalent of PingCAP-QE/ci#5663 for the 8.4 trial.
+function prepare_trial_ghost() {
+	local archive="$WORK_DIR/gh-ost.tar.gz"
+	wget -nv -t 3 -T 30 -O "$archive" https://github.com/github/gh-ost/releases/download/v1.1.11/gh-ost-linux-amd64.tar.gz
+	echo "d1b001f8468a74a7cca3006abb9b1d99af93de3978efe30ef3178c60bf6d2b4c  $archive" | sha256sum -c -
+	tar -xzf "$archive" -C "$WORK_DIR" gh-ost
+	export GHOST_BINARY="$WORK_DIR/gh-ost"
+	"$GHOST_BINARY" --version
+
+	# Safe cutover needs metadata lock instrumentation, off by default on 5.7.
+	local sql="UPDATE performance_schema.setup_instruments SET ENABLED='YES', TIMED='YES' WHERE NAME='wait/lock/metadata/sql/mdl'"
+	MYSQL_PWD="$MYSQL_PASSWORD1" mysql -uroot -h"$MYSQL_HOST1" -P"$MYSQL_PORT1" -e "$sql"
+	MYSQL_PWD="$MYSQL_PASSWORD2" mysql -uroot -h"$MYSQL_HOST2" -P"$MYSQL_PORT2" -e "$sql"
+}
+
 function run() {
 	run_dm_master $WORK_DIR/master $MASTER_PORT $cur/conf/dm-master.toml
 	check_rpc_alive $cur/../bin/check_master_online 127.0.0.1:$MASTER_PORT
@@ -146,6 +161,9 @@ function run() {
 cleanup_data online_ddl
 # also cleanup dm processes in case of last run failed
 cleanup_process $*
+if [[ ${DM_MYSQL84_TRIAL:-} == 1 ]]; then
+	prepare_trial_ghost
+fi
 run
 cleanup_process $*
 

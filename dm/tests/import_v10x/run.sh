@@ -22,13 +22,13 @@ function run() {
 
 	# NOTE: to run a real v1.0.x cluster is a little bit complicated in CI.
 	# generate checkpoint data for v1.0.x.
-	run_sql_source1 "SHOW MASTER STATUS"
+	mysql_binlog status "$MYSQL_HOST1" "$MYSQL_PORT1" "$MYSQL_PASSWORD1" --vertical >"$TEST_DIR/sql_res.$TEST_NAME.txt"
 	binlog_name1=$(grep "File" "$TEST_DIR/sql_res.$TEST_NAME.txt" | awk -F: '{print $2}' | tr -d ' ')
 	binlog_pos1=$(grep "Position" "$TEST_DIR/sql_res.$TEST_NAME.txt" | awk -F: '{print $2}' | tr -d ' ')
 	binlog_gtid1=$(grep "Executed_Gtid_Set" "$TEST_DIR/sql_res.$TEST_NAME.txt" | awk -F ': ' '{print $2}' | tr -d ' ')
 	echo "source1 master status", $binlog_name1, $binlog_pos1, $binlog_gtid1
 
-	run_sql_source2 "SHOW MASTER STATUS"
+	mysql_binlog status "$MYSQL_HOST2" "$MYSQL_PORT2" "$MYSQL_PASSWORD2" --vertical >"$TEST_DIR/sql_res.$TEST_NAME.txt"
 	binlog_name2=$(grep "File" "$TEST_DIR/sql_res.$TEST_NAME.txt" | awk -F: '{print $2}' | tr -d ' ')
 	binlog_pos2=$(grep "Position" "$TEST_DIR/sql_res.$TEST_NAME.txt" | awk -F: '{print $2}' | tr -d ' ')
 	binlog_gtid2=$(grep "Executed_Gtid_Set" "$TEST_DIR/sql_res.$TEST_NAME.txt" | awk -F ': ' '{print $2}' | tr -d ' ')
