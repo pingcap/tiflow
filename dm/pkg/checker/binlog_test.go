@@ -16,6 +16,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -122,6 +123,16 @@ func TestMetaPositionStream(t *testing.T) {
 	}
 }
 
+type greetingReadConn struct {
+	net.Conn
+	onRead func()
+}
+
+func (c *greetingReadConn) Read(p []byte) (int, error) {
+	c.onRead()
+	return c.Conn.Read(p)
+}
+
 func startMetaPositionCheck(
 	ctx context.Context, t *testing.T, gtid bool, handshakeTimeout, eventTimeout time.Duration,
 ) (net.Conn, <-chan *Result) {
@@ -150,13 +161,29 @@ func startMetaPositionCheck(
 		enableGTID: gtid,
 		meta:       meta,
 	}
+	reading := make(chan struct{})
+	firstRead := sync.OnceFunc(func() { close(reading) })
+	dial := func(d *net.Dialer, ctx context.Context, network, address string) (net.Conn, error) {
+		nc, err := d.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return &greetingReadConn{Conn: nc, onRead: firstRead}, nil
+	}
 	done := make(chan *Result, 1)
-	go func() { done <- checker.check(ctx, handshakeTimeout, eventTimeout) }()
+	go func() { done <- checker.check(ctx, handshakeTimeout, eventTimeout, dial) }()
 	require.NoError(t, listener.SetDeadline(time.Now().Add(3*time.Second)))
 	peer, err := listener.Accept()
 	require.NoError(t, err)
 	t.Cleanup(func() { peer.Close() })
 	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+	// Accept can return before the client finishes dialing. Only let the
+	// caller cancel once go-mysql has entered Read for the greeting.
+	select {
+	case <-reading:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client did not start reading the MySQL greeting")
+	}
 	require.NoError(t, mock.ExpectationsWereMet())
 	return peer, done
 }

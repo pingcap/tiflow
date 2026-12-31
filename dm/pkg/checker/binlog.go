@@ -290,10 +290,13 @@ func NewMetaPositionChecker(db *conn.BaseDB, sourceCfg dbconfig.DBConfig, enable
 
 // Check implements the RealChecker interface.
 func (c *MetaPositionChecker) Check(ctx context.Context) *Result {
-	return c.check(ctx, 10*time.Second, 15*time.Second)
+	return c.check(ctx, 10*time.Second, 15*time.Second, (*net.Dialer).DialContext)
 }
 
-func (c *MetaPositionChecker) check(ctx context.Context, handshakeTimeout, eventTimeout time.Duration) *Result {
+func (c *MetaPositionChecker) check(
+	ctx context.Context, handshakeTimeout, eventTimeout time.Duration,
+	dial func(*net.Dialer, context.Context, string, string) (net.Conn, error),
+) *Result {
 	result := &Result{
 		Name:  c.Name(),
 		Desc:  "check whether meta position is valid for db",
@@ -366,7 +369,7 @@ func (c *MetaPositionChecker) check(ctx context.Context, handshakeTimeout, event
 			if deadline, ok := dialCtx.Deadline(); ok && deadline.Before(d.Deadline) {
 				d.Deadline = deadline
 			}
-			nc, dialErr := d.DialContext(checkCtx, network, address)
+			nc, dialErr := dial(&d, checkCtx, network, address)
 			if dialErr != nil {
 				return nil, dialErr
 			}
