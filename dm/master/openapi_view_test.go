@@ -1529,6 +1529,7 @@ func (s *OpenAPIViewSuite) TestTaskAPI() {
 	convertReq.TaskConfigFile = &taskConfigFile
 	result = testutil.NewRequest().Post(convertURL).WithJsonBody(convertReq).GoWithHTTPHandler(s.T(), s1.openapiHandles)
 	s.Require().Equal(http.StatusOK, result.Code(), result.Recorder.Body.String())
+	convertResp = openapi.ConverterTaskResponse{}
 	s.Require().NoError(result.UnmarshalBodyToObject(&convertResp))
 	s.NotNil(convertResp.Task)
 	s.NotNil(convertResp.TaskConfigFile)
