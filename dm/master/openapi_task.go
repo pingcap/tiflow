@@ -15,14 +15,15 @@
 package master
 
 import (
+	"context"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/pingcap/tidb/pkg/objstore"
 	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tiflow/dm/config"
 	"github.com/pingcap/tiflow/dm/openapi"
+	"github.com/pingcap/tiflow/dm/pkg/etcdutil"
 	"github.com/pingcap/tiflow/dm/pkg/terror"
 )
 
@@ -81,6 +82,28 @@ func redactTaskDataDirURL(dir string) string {
 	return redacted
 }
 
+const restoreDataDirCapability = "restore-data-dir-v1"
+
+// A GET and a subsequent PUT may reach different leaders. Don't issue a
+// masked URL until every candidate can restore it. Never fall back to raw
+// credentials. Check once per list, and before committing writes that echo a task.
+func (s *Server) checkDataDirSupport(ctx context.Context, tasks ...openapi.Task) error {
+	for _, task := range tasks {
+		full := task.SourceConfig.FullMigrateConf
+		if full == nil || full.DataDir == nil || *full.DataDir == redactTaskDataDirURL(*full.DataDir) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(ctx, etcdutil.DefaultRequestTimeout)
+		defer cancel()
+		ok, err := s.election.AllMembersSupport(ctx, restoreDataDirCapability)
+		if err != nil || !ok {
+			return terror.ErrOpenAPICommonError.New("cannot return masked data_dir until all DM masters support credential restoration")
+		}
+		break
+	}
+	return nil
+}
+
 // Check after restoring exact URL matches. Never persist a partial edit of a
 // masked URL or send its placeholders to storage during prechecks.
 func validateTaskDataDir(task *openapi.Task) error {
@@ -96,11 +119,18 @@ func validateTaskDataDir(task *openapi.Task) error {
 		return nil
 	}
 	u, err := objstore.ParseRawURL(dir)
-	if err != nil || u.Scheme == "" {
-		return err
+	if err != nil {
+		return terror.ErrOpenAPICommonError.New("provide a valid data_dir explicitly")
 	}
-	for _, values := range u.Query() {
-		if slices.Contains(values, ast.RedactedValue) {
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return terror.ErrOpenAPICommonError.New("provide a valid data_dir query")
+	}
+	for key, values := range query {
+		for _, value := range values {
+			if !strings.Contains(key, ast.RedactedValue) && !strings.Contains(value, ast.RedactedValue) {
+				continue
+			}
 			return terror.ErrOpenAPICommonError.New("provide storage credentials explicitly instead of masked data_dir values")
 		}
 	}

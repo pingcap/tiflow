@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -52,7 +53,8 @@ const (
 type CampaignerInfo struct {
 	ID string `json:"id"`
 	// addr is the campaigner's advertise address
-	Addr string `json:"addr"`
+	Addr         string   `json:"addr"`
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 func (c *CampaignerInfo) String() string {
@@ -110,15 +112,16 @@ type Election struct {
 }
 
 // NewElection creates a new etcd leader Election instance and starts the campaign loop.
-func NewElection(ctx context.Context, cli *clientv3.Client, sessionTTL int, key, id, addr string, notifyBlockTime time.Duration) (*Election, error) {
+func NewElection(ctx context.Context, cli *clientv3.Client, sessionTTL int, key, id, addr string, notifyBlockTime time.Duration, capabilities ...string) (*Election, error) {
 	ctx2, cancel2 := context.WithCancel(ctx)
 	e := &Election{
 		cli:        cli,
 		sessionTTL: sessionTTL,
 		key:        key,
 		info: &CampaignerInfo{
-			ID:   id,
-			Addr: addr,
+			ID:           id,
+			Addr:         addr,
+			Capabilities: capabilities,
 		},
 		notifyBlockTime: notifyBlockTime,
 		leaderCh:        make(chan *CampaignerInfo, 1),
@@ -171,6 +174,33 @@ func (e *Election) LeaderInfo(ctx context.Context) (string, string, string, erro
 	}
 
 	return string(resp.Kvs[0].Key), leaderInfo.ID, leaderInfo.Addr, nil
+}
+
+// AllMembersSupport checks the leased campaign records, not just the leader's
+// version. A missing record (e.g. a restarting member) is not a positive vote.
+func (e *Election) AllMembersSupport(ctx context.Context, capability string) (bool, error) {
+	members, err := e.cli.MemberList(ctx)
+	if err != nil {
+		return false, err
+	}
+	resp, err := e.cli.Get(ctx, e.key+"/", clientv3.WithPrefix())
+	if err != nil {
+		return false, err
+	}
+	ready := make(map[string]bool, len(resp.Kvs))
+	for _, kv := range resp.Kvs {
+		info, err := getCampaignerInfo(kv.Value)
+		if err != nil || !slices.Contains(info.Capabilities, capability) {
+			return false, err
+		}
+		ready[info.ID] = true
+	}
+	for _, member := range members.Members {
+		if member.Name == "" || !ready[member.Name] {
+			return false, nil
+		}
+	}
+	return len(members.Members) > 0, nil
 }
 
 // LeaderNotify returns a channel that can fetch the leader's information when the member become the leader or retire from the leader, or get a new leader.

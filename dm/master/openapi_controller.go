@@ -384,6 +384,9 @@ func (s *Server) checkOpenAPITaskBeforeOperate(ctx context.Context, task *openap
 	if err := validateTaskDataDir(task); err != nil {
 		return nil, "", err
 	}
+	if err := s.checkDataDirSupport(ctx, *task); err != nil {
+		return nil, "", err
+	}
 	// prepare target db config
 	toDBCfg := config.GetTargetDBCfgFromOpenAPITask(task)
 	if err := AdjustTargetDBSessionCfg(ctx, toDBCfg); err != nil {

@@ -1167,17 +1167,67 @@ func (s *OpenAPIViewSuite) TestTaskRoundTripKeepsStorageCredentials() {
 	result = testutil.NewRequest().Put(templateURL+"/"+task.Name).WithJsonBody(readTemplate).GoWithHTTPHandler(s.T(), s1.openapiHandles)
 	s.Equal(http.StatusOK, result.Code(), result.Recorder.Body.String())
 	assertRedacted()
-	changedPath := "s3://bucket/other?endpoint=xxxxxx"
-	readTemplate.SourceConfig.FullMigrateConf.DataDir = &changedPath
-	result = testutil.NewRequest().Put(templateURL+"/"+task.Name).WithJsonBody(readTemplate).GoWithHTTPHandler(s.T(), s1.openapiHandles)
-	s.Equal(http.StatusBadRequest, result.Code())
-	s.Contains(result.Recorder.Body.String(), "provide storage credentials explicitly")
 	storedTemplate, err := ha.GetOpenAPITaskTemplate(s1.etcdClient, task.Name)
 	s.NoError(err)
 	s.Equal(templateDir, *storedTemplate.SourceConfig.FullMigrateConf.DataDir)
 	s.Equal(batch, *storedTemplate.SourceConfig.IncrMigrateConf.ReplBatch)
 	s.Equal(dbCfg.Password, storedTemplate.TargetConfig.Password)
 	s.Equal(task.TargetConfig.Security.SslCaContent, storedTemplate.TargetConfig.Security.SslCaContent)
+
+	// Do not restore this template's credentials into a different etcd key.
+	other := *storedTemplate
+	other.Name = "other-template"
+	otherFull := *other.SourceConfig.FullMigrateConf
+	otherDir := "s3://other/dump?access-key=other-key"
+	otherFull.DataDir = &otherDir
+	other.SourceConfig.FullMigrateConf = &otherFull
+	s.Require().NoError(ha.PutOpenAPITaskTemplate(s1.etcdClient, other, false))
+	mismatch := readTemplate
+	mismatch.Name = other.Name
+	result = testutil.NewRequest().Put(templateURL+"/"+task.Name).WithJsonBody(mismatch).GoWithHTTPHandler(s.T(), s1.openapiHandles)
+	s.Equal(http.StatusBadRequest, result.Code())
+	s.Contains(result.Recorder.Body.String(), "template name must match")
+	for _, before := range []*openapi.Task{storedTemplate, &other} {
+		after, err := ha.GetOpenAPITaskTemplate(s1.etcdClient, before.Name)
+		s.Require().NoError(err)
+		s.Equal(before, after)
+	}
+
+	for _, dir := range []string{
+		"s3://bucket/other?endpoint=xxxxxx",
+		"s3://bucket/dump?endpoint=xxxxxx%2Fnew",
+		"//bucket/dump?endpoint=%78xxxxx%2Fnew",
+		"s3://bucket/other?access-key=xxxxxx;secret-access-key=private-sk",
+		"s3://bucket/other?secret-access-key=private-sk%ZZ",
+	} {
+		readTemplate.SourceConfig.FullMigrateConf.DataDir = &dir
+		result = testutil.NewRequest().Put(templateURL+"/"+task.Name).WithJsonBody(readTemplate).GoWithHTTPHandler(s.T(), s1.openapiHandles)
+		s.Equal(http.StatusBadRequest, result.Code())
+		s.Contains(result.Recorder.Body.String(), "data_dir")
+		assertRedacted()
+		after, err := ha.GetOpenAPITaskTemplate(s1.etcdClient, task.Name)
+		s.Require().NoError(err)
+		s.Equal(storedTemplate, after)
+	}
+
+	// A pre-upgrade candidate cannot restore a masked GET after a failover.
+	legacyKey := electionKey + "/legacy"
+	_, err = s1.etcdClient.Put(ctx, legacyKey, `{"id":"legacy","addr":"127.0.0.1:8261"}`)
+	s.Require().NoError(err)
+	for _, path := range []string{templateURL, templateURL + "/" + task.Name, taskURL, task1URL} {
+		result = testutil.NewRequest().Get(path).GoWithHTTPHandler(s.T(), s1.openapiHandles)
+		s.Equal(http.StatusBadRequest, result.Code())
+		s.Contains(result.Recorder.Body.String(), "all DM masters")
+		assertRedacted()
+	}
+	result = testutil.NewRequest().Post(templateURL).WithJsonBody(task).GoWithHTTPHandler(s.T(), s1.openapiHandles)
+	s.Equal(http.StatusBadRequest, result.Code())
+	s.Contains(result.Recorder.Body.String(), "all DM masters")
+	_, err = s1.etcdClient.Delete(ctx, legacyKey)
+	s.Require().NoError(err)
+	result = testutil.NewRequest().Get(templateURL+"/"+task.Name).GoWithHTTPHandler(s.T(), s1.openapiHandles)
+	s.Equal(http.StatusOK, result.Code())
+	assertRedacted()
 }
 
 func (s *OpenAPIViewSuite) TestTaskAPI() {

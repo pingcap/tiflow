@@ -147,6 +147,16 @@ func TestRedactTaskDataDirEndpoints(t *testing.T) {
 	require.Equal(t, masked, redactTaskDataDirURL(masked))
 }
 
+func TestReservedDataDirMask(t *testing.T) {
+	task, err := fixtures.GenNoShardOpenAPITaskForTest()
+	require.NoError(t, err)
+	dir := "s3://bucket/dump?secret-access-key=xxxxxx"
+	task.SourceConfig.FullMigrateConf.DataDir = &dir
+	require.ErrorContains(t, validateTaskDataDir(&task), "provide storage credentials explicitly")
+	dir = "s3://bucket/dump?secret-access-key=xxxxx"
+	require.NoError(t, validateTaskDataDir(&task))
+}
+
 func TestValidateTaskCredentialReuse(t *testing.T) {
 	task, err := fixtures.GenNoShardOpenAPITaskForTest()
 	require.NoError(t, err)
