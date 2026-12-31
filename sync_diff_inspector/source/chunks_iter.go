@@ -91,6 +91,8 @@ func (t *ChunksIterator) produceChunks(ctx context.Context, startRange *splitter
 					return
 				}
 				defer chunkIter.Close()
+				restartable, ok := chunkIter.(splitter.RestartableIterator)
+				restarted := ok && restartable.Restarted()
 				for {
 					c, err := chunkIter.Next()
 					if err != nil {
@@ -106,11 +108,14 @@ func (t *ChunksIterator) produceChunks(ctx context.Context, startRange *splitter
 						log.Info("Stop do produce chunks by context done")
 						return
 					case t.chunksCh <- &splitter.RangeInfo{
-						ChunkRange: c,
-						IndexID:    getCurTableIndexID(chunkIter),
-						ProgressID: dbutil.TableName(curTable.Schema, curTable.Table),
+						ChunkRange:     c,
+						IndexID:        getCurTableIndexID(chunkIter),
+						ProgressID:     dbutil.TableName(curTable.Schema, curTable.Table),
+						TableRestarted: restarted,
 					}:
 					}
+					// only the first chunk carries the mark
+					restarted = false
 				}
 			})
 		}

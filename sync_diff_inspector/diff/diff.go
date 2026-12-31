@@ -323,6 +323,12 @@ func (df *Diff) equalByChunkChecksum(ctx context.Context) error {
 			break
 		}
 		log.Info("global consume chunk info", zap.Any("chunk index", c.ChunkRange.Index), dmlog.ZapRedact(zap.Reflect("chunk bound", c.ChunkRange.Bounds)))
+		if c.TableRestarted {
+			// This runs before any chunk of the table is compared, so only
+			// the results loaded from the checkpoint are cleared.
+			table := df.downstream.GetTables()[c.GetTableIndex()]
+			df.report.ResetTableDataCheckResult(table.Schema, table.Table)
+		}
 		pool.Apply(func() {
 			isEqual := df.consume(ctx, c)
 			if !isEqual {

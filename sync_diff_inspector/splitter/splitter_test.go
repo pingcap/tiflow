@@ -542,6 +542,71 @@ func TestLimitSpliter(t *testing.T) {
 	}
 }
 
+func TestLimitSpliterMismatchedCheckpoint(t *testing.T) {
+	ctx := context.Background()
+
+	tableInfo, err := utils.GetTableInfoBySQL(
+		"create table `test`.`test`(`a` int, `b` varchar(10), primary key(`a`, `b`))", parser.New())
+	require.NoError(t, err)
+	tableDiff := &common.TableDiff{
+		Schema:    "test",
+		Table:     "test",
+		Info:      tableInfo,
+		ChunkSize: 1000,
+	}
+
+	// The checkpoint has one bound, while the selected index has two columns.
+	newCheckpoint := func(hasUpper bool) *RangeInfo {
+		saved := chunk.NewChunkRange(tableInfo)
+		saved.Update("a", "1000", "2000", true, hasUpper)
+		saved.Index = &chunk.CID{BucketIndexLeft: 1, BucketIndexRight: 1, ChunkCnt: 1}
+		return &RangeInfo{ChunkRange: saved, IndexID: tableInfo.Indices[0].ID}
+	}
+
+	t.Run("unfinished table restarts from the beginning", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer db.Close()
+
+		createFakeResultForLimitSplit(t, mock, []string{"1000", "2000"}, []string{"a", "b"}, true)
+		iter, err := NewLimitIteratorWithCheckpoint(ctx, "", tableDiff, db, newCheckpoint(true))
+		require.NoError(t, err)
+		require.Equal(t, 1, iter.Len())
+		require.True(t, iter.Restarted())
+
+		expected := []string{
+			"(`a` < ?) OR (`a` = ? AND `b` <= ?)",
+			"((`a` > ?) OR (`a` = ? AND `b` > ?)) AND ((`a` < ?) OR (`a` = ? AND `b` <= ?))",
+			"(`a` > ?) OR (`a` = ? AND `b` > ?)",
+		}
+		for i, where := range expected {
+			c, err := iter.Next()
+			require.NoError(t, err)
+			require.NotNil(t, c)
+			// IDs go on after the saved chunk, which was bucket 1.
+			require.Equal(t, i+2, c.Index.BucketIndexLeft)
+			chunkStr, _ := c.ToString("")
+			require.Equal(t, where, chunkStr)
+		}
+		c, err := iter.Next()
+		require.NoError(t, err)
+		require.Nil(t, c)
+	})
+
+	t.Run("finished table stays finished", func(t *testing.T) {
+		db, _, err := sqlmock.New()
+		require.NoError(t, err)
+		defer db.Close()
+
+		iter, err := NewLimitIteratorWithCheckpoint(ctx, "", tableDiff, db, newCheckpoint(false))
+		require.NoError(t, err)
+		require.False(t, iter.Restarted())
+		c, err := iter.Next()
+		require.NoError(t, err)
+		require.Nil(t, c)
+	})
+}
+
 func createFakeResultForLimitSplit(t *testing.T, mock sqlmock.Sqlmock, aValues []string, bValues []string, needEnd bool) {
 	createFakeResultForCount(t, len(aValues))
 

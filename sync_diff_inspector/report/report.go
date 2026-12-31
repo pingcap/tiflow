@@ -371,6 +371,20 @@ func (r *Report) SetTableMeetError(schema, table string, err error) {
 	r.Result = Error
 }
 
+// ResetTableDataCheckResult drops the data check result of a table, for a table
+// that is checked again from the beginning.
+func (r *Report) ResetTableDataCheckResult(schema, table string) {
+	r.Lock()
+	defer r.Unlock()
+	result := r.TableResults[schema][table]
+	result.DataEqual = true
+	result.MeetError = nil
+	result.UpCount = 0
+	result.DownCount = 0
+	result.ChunkMap = make(map[string]*ChunkResult)
+	r.refreshResultLocked()
+}
+
 // ClearTableMeetError resets any previous error for the given table and recomputes
 // the aggregate report result.
 func (r *Report) ClearTableMeetError(schema, table string) {

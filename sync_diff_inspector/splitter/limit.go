@@ -48,6 +48,10 @@ type LimitIterator struct {
 	progressID   string
 	columnOffset map[string]int
 	chunkCount   int
+
+	// restarted is true if the checkpoint of an unfinished table could not be
+	// used, so the table is being split again from its beginning.
+	restarted bool
 }
 
 // NewLimitIterator return a new iterator
@@ -74,6 +78,7 @@ func NewLimitIteratorWithCheckpoint(
 	errCh := make(chan error)
 	undone := startRange == nil
 	beginBucketID := 0
+	restarted := false
 	var indexID int64
 	for _, index := range indices {
 		if index == nil {
@@ -98,14 +103,25 @@ func NewLimitIteratorWithCheckpoint(
 			columnOffset[indexColumn.Name.O] = i
 		}
 
+		if startRange != nil && len(startRange.ChunkRange.Bounds) != len(indexColumns) &&
+			!startRange.ChunkRange.IsLastChunkForTable() {
+			// The bounds can't be mapped to the selected index, so there is no
+			// position to resume from. Check the whole table again.
+			log.Warn("checkpoint node columns are not equal to selected index columns, "+
+				"skip checkpoint and restart the table from the beginning.",
+				zap.String("db", table.Schema), zap.String("table", table.Table),
+				zap.String("index", index.Name.O))
+			// Only the row bounds restart. Chunk IDs go on after the saved one,
+			// so later checkpoints can advance and fix SQL files don't collide.
+			beginBucketID = startRange.ChunkRange.Index.BucketIndexRight + 1
+			startRange = nil
+			undone = true
+			restarted = true
+		}
+
 		if startRange != nil {
 			tagChunk = chunk.NewChunkRange(table.Info)
 			bounds := startRange.ChunkRange.Bounds
-			if len(bounds) != len(indexColumns) {
-				log.Warn("checkpoint node columns are not equal to selected index columns, skip checkpoint.")
-				break
-			}
-
 			for _, bound := range bounds {
 				undone = undone || bound.HasUpper
 				tagChunk.Update(bound.Column, bound.Upper, "", bound.HasUpper, false)
@@ -171,6 +187,7 @@ func NewLimitIteratorWithCheckpoint(
 		progressID,
 		columnOffset,
 		int((remainingRows + chunkSize - 1) / chunkSize),
+		restarted,
 	}
 
 	if progressID != "" {
@@ -184,6 +201,12 @@ func NewLimitIteratorWithCheckpoint(
 	}
 
 	return limitIterator, nil
+}
+
+// Restarted reports whether the given checkpoint was dropped and the table is
+// split again from its beginning.
+func (lmt *LimitIterator) Restarted() bool {
+	return lmt.restarted
 }
 
 // Close close the iterator

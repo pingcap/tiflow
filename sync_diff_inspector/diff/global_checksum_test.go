@@ -458,3 +458,30 @@ func TestGlobalChecksumErrorCheckpointStopsAtCurrentTable(t *testing.T) {
 
 	progress.Close()
 }
+
+type restartedChecksumIterator struct{ *mockChecksumIterator }
+
+func (restartedChecksumIterator) Restarted() bool { return true }
+
+type restartedChecksumSource struct{ *mockChecksumSource }
+
+func (s restartedChecksumSource) GetGlobalChecksumIterator(
+	context.Context, int, *splitter.RangeInfo,
+) (splitter.ChunkIterator, int, error) {
+	return restartedChecksumIterator{s.iterator}, 1, nil
+}
+
+func TestChecksumIteratorRestartDropsSavedTotals(t *testing.T) {
+	state := &checkpoints.ChecksumSourceState{
+		LastRange: newChecksumChunk(3),
+		Count:     9,
+		Checksum:  12,
+	}
+	src := restartedChecksumSource{&mockChecksumSource{iterator: &mockChecksumIterator{}}}
+
+	_, _, err := createChecksumIterator(context.Background(), src, 0, state)
+	require.NoError(t, err)
+	require.Zero(t, state.Count)
+	require.Zero(t, state.Checksum)
+	require.Nil(t, state.LastRange)
+}
