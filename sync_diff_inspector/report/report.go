@@ -45,6 +45,9 @@ const (
 	Fail = "fail"
 	// Error means we meet an error
 	Error = "error"
+	// notCompared is the Result of a table that the comparison stopped before,
+	// so its data was never compared.
+	notCompared = "not compared"
 )
 
 // Config stores the config information for the user
@@ -91,6 +94,11 @@ type Report struct {
 	TargetConfig []byte                             `json:"-"`
 
 	task *config.TaskConfig `json:"-"`
+
+	// notCompared marks the tables that the comparison stopped before in the
+	// current run, for example after a global checksum error. It is kept in
+	// memory for CommitSummary and Print only and is not serialized.
+	notCompared map[*TableResult]struct{}
 }
 
 // LoadReport loads the report from the checkpoint
@@ -109,11 +117,42 @@ func (r *Report) LoadReport(reportInfo *Report) {
 	r.refreshResult()
 }
 
+// MarkTableNotCompared records that the comparison stopped before the table in
+// the current run. Tables that already have their own result, a structure
+// difference, a missing side or an error keep that result instead.
+func (r *Report) MarkTableNotCompared(schema, table string) {
+	r.Lock()
+	defer r.Unlock()
+	tableMap, ok := r.TableResults[schema]
+	if !ok {
+		return
+	}
+	result, ok := tableMap[table]
+	if !ok || result == nil {
+		return
+	}
+	if result.MeetError != nil || !result.StructEqual || !result.DataEqual || !common.AllTableExist(result.TableLack) {
+		return
+	}
+	if r.notCompared == nil {
+		r.notCompared = make(map[*TableResult]struct{})
+	}
+	r.notCompared[result] = struct{}{}
+}
+
+func (r *Report) isNotCompared(result *TableResult) bool {
+	if r.notCompared == nil {
+		return false
+	}
+	_, ok := r.notCompared[result]
+	return ok
+}
+
 func (r *Report) getSortedTables() [][]string {
 	equalTables := make([][]string, 0)
 	for schema, tableMap := range r.TableResults {
 		for table, result := range tableMap {
-			if result.StructEqual && result.DataEqual {
+			if result.MeetError == nil && !r.isNotCompared(result) && result.StructEqual && result.DataEqual {
 				equalRow := make([]string, 0, 3)
 				equalRow = append(equalRow, dbutil.TableName(schema, table))
 				equalRow = append(equalRow, strconv.FormatInt(result.UpCount, 10))
@@ -126,11 +165,35 @@ func (r *Report) getSortedTables() [][]string {
 	return equalTables
 }
 
+// getNotComparedRows returns the tables that the comparison stopped before,
+// using the same six columns as the inconsistent table so every table of the
+// report has the same table shape. The columns a comparison never established
+// are reported as "-".
+func (r *Report) getNotComparedRows() [][]string {
+	notComparedRows := make([][]string, 0)
+	for schema, tableMap := range r.TableResults {
+		for table, result := range tableMap {
+			if r.isNotCompared(result) {
+				notComparedRows = append(notComparedRows, []string{
+					dbutil.TableName(schema, table),
+					notCompared,
+					"-",
+					"-",
+					"-",
+					"-",
+				})
+			}
+		}
+	}
+	sort.Slice(notComparedRows, func(i, j int) bool { return notComparedRows[i][0] < notComparedRows[j][0] })
+	return notComparedRows
+}
+
 func (r *Report) getDiffRows() [][]string {
 	diffRows := make([][]string, 0)
 	for schema, tableMap := range r.TableResults {
 		for table, result := range tableMap {
-			if result.StructEqual && result.DataEqual {
+			if result.MeetError != nil || r.isNotCompared(result) || (result.StructEqual && result.DataEqual) {
 				continue
 			}
 			diffRow := make([]string, 0)
@@ -175,9 +238,17 @@ func (r *Report) CalculateTotalSize(ctx context.Context, db *sql.DB) {
 // CommitSummary commit summary info
 func (r *Report) CommitSummary() error {
 	passNum, failedNum, skippedNum := int32(0), int32(0), int32(0)
-	for _, tableMap := range r.TableResults {
-		for _, result := range tableMap {
-			if result.StructEqual && result.DataEqual {
+	var comparisonErrors []string
+	for schema, tableMap := range r.TableResults {
+		for table, result := range tableMap {
+			// Init marks both checks equal until a difference is found. A failed
+			// comparison can leave those defaults in place.
+			if result.MeetError != nil {
+				comparisonErrors = append(comparisonErrors, fmt.Sprintf("%s: %s",
+					dbutil.TableName(schema, table), utils.DiagnosticError(result.MeetError)))
+			} else if r.isNotCompared(result) {
+				// The comparison stopped before the table, so it is not a pass.
+			} else if result.StructEqual && result.DataEqual {
 				passNum++
 			} else if !common.AllTableExist(result.TableLack) {
 				skippedNum++
@@ -186,6 +257,7 @@ func (r *Report) CommitSummary() error {
 			}
 		}
 	}
+	notComparedRows := r.getNotComparedRows()
 	r.PassNum = passNum
 	r.FailedNum = failedNum
 	r.SkippedNum = skippedNum
@@ -206,9 +278,21 @@ func (r *Report) CommitSummary() error {
 	summaryFile.WriteString("\n")
 
 	summaryFile.WriteString("Comparison Result\n\n\n\n")
-	summaryFile.WriteString("The table structure and data in following tables are equivalent\n\n")
+	if len(comparisonErrors) > 0 {
+		sort.Strings(comparisonErrors)
+		summaryFile.WriteString("Comparison failed for the following tables:\n")
+		for _, msg := range comparisonErrors {
+			fmt.Fprintln(summaryFile, msg)
+		}
+		summaryFile.WriteString("\n")
+	}
 	equalTables := r.getSortedTables()
 	if len(equalTables) > 0 {
+		if len(comparisonErrors) > 0 || len(notComparedRows) > 0 {
+			summaryFile.WriteString("Tables with matching structure and data:\n\n")
+		} else {
+			summaryFile.WriteString("The table structure and data in following tables are equivalent\n\n")
+		}
 		tableString := &strings.Builder{}
 		table := tablewriter.NewWriter(tableString)
 		table.SetHeader([]string{"Table", "UpCount", "DownCount"})
@@ -219,7 +303,19 @@ func (r *Report) CommitSummary() error {
 		summaryFile.WriteString(tableString.String())
 		summaryFile.WriteString("\n\n")
 	}
-	if r.Result == Fail || r.SkippedNum != 0 {
+	if len(notComparedRows) > 0 {
+		summaryFile.WriteString("The following tables were not compared\n\n")
+		tableString := &strings.Builder{}
+		table := tablewriter.NewWriter(tableString)
+		table.SetHeader([]string{"Table", "Result", "Structure equality", "Data diff rows", "UpCount", "DownCount"})
+		for _, v := range notComparedRows {
+			table.Append(v)
+		}
+		table.Render()
+		summaryFile.WriteString(tableString.String())
+		summaryFile.WriteString("\n\n")
+	}
+	if r.FailedNum != 0 || r.SkippedNum != 0 {
 		summaryFile.WriteString("The following tables contains inconsistent data\n\n")
 		tableString := &strings.Builder{}
 		table := tablewriter.NewWriter(tableString)
@@ -243,7 +339,7 @@ func (r *Report) Print(w io.Writer) error {
 	if r.Result == Pass && r.SkippedNum == 0 {
 		summary.WriteString(fmt.Sprintf("A total of %d table have been compared and all are equal.\n", r.FailedNum+r.PassNum+r.SkippedNum))
 		summary.WriteString(fmt.Sprintf("You can view the comparison details through '%s/%s'\n", r.task.OutputDir, config.LogFileName))
-	} else if r.Result == Fail || r.SkippedNum != 0 {
+	} else if r.Result != Error {
 		for schema, tableMap := range r.TableResults {
 			for table, result := range tableMap {
 				if !result.StructEqual {
@@ -277,6 +373,8 @@ func (r *Report) Print(w io.Writer) error {
 			for table, result := range tableMap {
 				if result.MeetError != nil {
 					summary.WriteString(fmt.Sprintf("%s error occurred in %s\n", utils.DiagnosticError(result.MeetError), dbutil.TableName(schema, table)))
+				} else if r.isNotCompared(result) {
+					summary.WriteString(fmt.Sprintf("%s was not compared\n", dbutil.TableName(schema, table)))
 				}
 			}
 		}
@@ -300,6 +398,7 @@ func (r *Report) Init(tableDiffs []*common.TableDiff, sourceConfig [][]byte, tar
 	r.StartTime = time.Now()
 	r.SourceConfig = sourceConfig
 	r.TargetConfig = targetConfig
+	r.notCompared = nil
 	for _, tableDiff := range tableDiffs {
 		schema, table := tableDiff.Schema, tableDiff.Table
 		if _, ok := r.TableResults[schema]; !ok {
@@ -321,6 +420,7 @@ func (r *Report) SetTableStructCheckResult(schema, table string, equal bool, ski
 	r.Lock()
 	defer r.Unlock()
 	tableResult := r.TableResults[schema][table]
+	delete(r.notCompared, tableResult)
 	tableResult.StructEqual = equal
 	tableResult.DataSkip = skip
 	tableResult.TableLack = exist
@@ -334,6 +434,7 @@ func (r *Report) SetTableDataCheckResult(schema, table string, equal bool, rowsA
 	r.Lock()
 	defer r.Unlock()
 	result := r.TableResults[schema][table]
+	delete(r.notCompared, result)
 	result.UpCount += upCount
 	result.DownCount += downCount
 	if !equal {
@@ -367,6 +468,7 @@ func (r *Report) SetTableMeetError(schema, table string, err error) {
 		return
 	}
 
+	delete(r.notCompared, r.TableResults[schema][table])
 	r.TableResults[schema][table].MeetError = err
 	r.Result = Error
 }

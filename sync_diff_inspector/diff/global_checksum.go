@@ -174,6 +174,15 @@ func (df *Diff) equalByGlobalChecksum(ctx context.Context) error {
 		if err != nil {
 			progress.FailTable(progressID)
 			df.report.SetTableMeetError(schema, table, err)
+			// Mark the tables after the failed one in actual order. Tables whose
+			// data check is skipped, tables missing on one side and tables with a
+			// structure difference keep their existing result.
+			for _, remaining := range tables[tableIndex+1:] {
+				if remaining.IgnoreDataCheck || !common.AllTableExist(remaining.TableLack) {
+					continue
+				}
+				df.report.MarkTableNotCompared(remaining.Schema, remaining.Table)
+			}
 			// Retryable checksum execution errors should not be checkpointed as
 			// data inequality, otherwise a later successful resume would inherit
 			// a stale failed table result from the saved report snapshot.
