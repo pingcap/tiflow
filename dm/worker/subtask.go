@@ -60,20 +60,20 @@ func createRealUnits(cfg *config.SubTaskConfig, etcdClient *clientv3.Client, wor
 	case config.ModeAll:
 		us = append(us, dumpling.NewDumpling(cfg))
 		us = append(us, loader.NewLightning(cfg, etcdClient, workerName))
-		us = append(us, syncer.NewSyncer(cfg, etcdClient, relay))
+		us = append(us, syncer.NewSyncerForDMWorker(cfg, etcdClient, relay))
 	case config.ModeFull:
 		// NOTE: maybe need another checker in the future?
 		us = append(us, dumpling.NewDumpling(cfg))
 		us = append(us, loader.NewLightning(cfg, etcdClient, workerName))
 	case config.ModeIncrement:
-		us = append(us, syncer.NewSyncer(cfg, etcdClient, relay))
+		us = append(us, syncer.NewSyncerForDMWorker(cfg, etcdClient, relay))
 	case config.ModeDump:
 		us = append(us, dumpling.NewDumpling(cfg))
 	case config.ModeLoad:
 		us = append(us, loader.NewLightning(cfg, etcdClient, workerName))
 	case config.ModeLoadSync:
 		us = append(us, loader.NewLightning(cfg, etcdClient, workerName))
-		us = append(us, syncer.NewSyncer(cfg, etcdClient, relay))
+		us = append(us, syncer.NewSyncerForDMWorker(cfg, etcdClient, relay))
 	default:
 		log.L().Error("unsupported task mode", zap.String("subtask", cfg.Name), zap.String("task mode", cfg.Mode))
 	}

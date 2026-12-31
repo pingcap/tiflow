@@ -227,6 +227,13 @@ func NewOptimistDDL(pLogger *log.Logger, syncer *Syncer) *Optimist {
 	}
 }
 
+func (qec *queryEventContext) sqlForFilter() string {
+	if qec.eventContext != nil && qec.filterSQL != "" {
+		return utils.TrimCtrlChars(qec.filterSQL)
+	}
+	return qec.originSQL
+}
+
 func (ddl *DDLWorker) HandleQueryEvent(ev *replication.QueryEvent, ec eventContext, originSQL string) (err error) {
 	if originSQL == "BEGIN" {
 		return nil
@@ -261,7 +268,7 @@ func (ddl *DDLWorker) HandleQueryEvent(ev *replication.QueryEvent, ec eventConte
 		// why not `skipSQLByPattern` at beginning, but at defer?
 		// it is in order to track every ddl except for the one that will cause error.
 		// if `skipSQLByPattern` at beginning, some ddl should be tracked may be skipped.
-		skipReason, err2 := skipSQLByPattern(ddl.binlogFilter, qec.originSQL)
+		skipReason, err2 := skipSQLByPattern(ddl.binlogFilter, qec.sqlForFilter())
 		if err2 != nil {
 			err = err2
 			return
@@ -1251,7 +1258,7 @@ func (ddl *DDLWorker) skipQueryEvent(qec *queryEventContext, ddlInfo *ddlInfo) (
 			ddl.logger.Debug("skip event by balist")
 			return skipReasonBlockAllowList, table, nil
 		}
-		needSkip, err := skipByFilter(ddl.binlogFilter, table, et, qec.originSQL)
+		needSkip, err := skipByFilter(ddl.binlogFilter, table, et, qec.sqlForFilter())
 		if err != nil {
 			return "", nil, err
 		}

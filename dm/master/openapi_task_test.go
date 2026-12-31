@@ -223,6 +223,7 @@ func (s *OpenAPIViewSuite) TestTaskCredentialRedaction() {
 	mockTaskQueryStatus(workerClient, task.Name, source1Name, workerName, false)
 	server.scheduler.SetWorkerClientForTest(workerName, newMockRPCClient(workerClient))
 
+	const statusSecret = "private-storage-key"
 	request := func(method, path string, payload interface{}, status int) []byte {
 		t.Helper()
 		body, err := json.Marshal(payload)
@@ -233,6 +234,7 @@ func (s *OpenAPIViewSuite) TestTaskCredentialRedaction() {
 		server.openapiHandles.ServeHTTP(recorder, req)
 		require.Equal(t, status, recorder.Code, recorder.Body.String())
 		for _, secret := range []string{
+			statusSecret,
 			task.TargetConfig.Password,
 			task.TargetConfig.Security.SslCaContent, task.TargetConfig.Security.SslCertContent, task.TargetConfig.Security.SslKeyContent,
 			task.SourceConfig.FullMigrateConf.Security.SslCaContent,
@@ -305,27 +307,49 @@ func (s *OpenAPIViewSuite) TestTaskCredentialRedaction() {
 
 	// Task templates follow the same rule: reads are redacted, a redacted
 	// template can be submitted back without overwriting the stored secrets.
+	task.StatusList = &[]openapi.SubTaskStatus{{
+		Name: task.Name, SourceName: source1Name, WorkerName: workerName,
+		Stage: openapi.TaskStagePaused, Unit: "Sync",
+		Errors: &[]openapi.ProcessError{{
+			ErrCode: 36061, ErrClass: "sync-unit", ErrScope: "downstream", ErrLevel: "high",
+			Message: "failed DDL", RawCause: "s3://bucket/dump?secret-access-key=" + statusSecret,
+		}},
+	}}
 	body = request(http.MethodPost, "/api/v1/tasks/templates", task, http.StatusCreated)
 	var createdTemplate openapi.Task
 	require.NoError(t, json.Unmarshal(body, &createdTemplate))
 	assertRedacted(createdTemplate)
+	require.Nil(t, createdTemplate.StatusList)
+	storedTemplate, err := ha.GetOpenAPITaskTemplate(server.etcdClient, task.Name)
+	require.NoError(t, err)
+	require.NotNil(t, storedTemplate)
+	require.Nil(t, storedTemplate.StatusList)
+
+	// Simulate a template written before runtime status was discarded.
+	require.NoError(t, ha.PutOpenAPITaskTemplate(server.etcdClient, task, true))
 	body = request(http.MethodGet, "/api/v1/tasks/templates/"+task.Name, nil, http.StatusOK)
 	var readTemplate openapi.Task
 	require.NoError(t, json.Unmarshal(body, &readTemplate))
 	assertRedacted(readTemplate)
+	require.Nil(t, readTemplate.StatusList)
 	body = request(http.MethodGet, "/api/v1/tasks/templates", nil, http.StatusOK)
 	var templateList openapi.GetTaskListResponse
 	require.NoError(t, json.Unmarshal(body, &templateList))
 	require.Equal(t, 1, templateList.Total)
 	assertRedacted(templateList.Data[0])
+	require.Nil(t, templateList.Data[0].StatusList)
 
+	readTemplate.StatusList = task.StatusList
 	readTemplate.SourceConfig.IncrMigrateConf.ReplBatch = &batch
 	body = request(http.MethodPut, "/api/v1/tasks/templates/"+task.Name, readTemplate, http.StatusOK)
 	var updatedTemplate openapi.Task
 	require.NoError(t, json.Unmarshal(body, &updatedTemplate))
 	assertRedacted(updatedTemplate)
-	storedTemplate, err := ha.GetOpenAPITaskTemplate(server.etcdClient, task.Name)
+	require.Nil(t, updatedTemplate.StatusList)
+	storedTemplate, err = ha.GetOpenAPITaskTemplate(server.etcdClient, task.Name)
 	require.NoError(t, err)
+	require.NotNil(t, storedTemplate)
+	require.Nil(t, storedTemplate.StatusList)
 	require.Equal(t, batch, *storedTemplate.SourceConfig.IncrMigrateConf.ReplBatch)
 	require.Equal(t, task.TargetConfig.Password, storedTemplate.TargetConfig.Password)
 	require.Equal(t, task.TargetConfig.Security.SslKeyContent, storedTemplate.TargetConfig.Security.SslKeyContent)

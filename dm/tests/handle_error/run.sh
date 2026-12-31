@@ -833,8 +833,15 @@ function DM_4211_CASE() {
 	run_sql_source1 "insert into ${db}.${tb1} values(1);"
 	run_sql_source1 "alter table ${db}.${tb1} add column c int unique;"
 
+	# Only a previous worker may still report the generic database error.
+	local ddl_code=36061
+	if [[ "${DM_TEST_PREVIOUS_WORKER:-}" == 1 ]]; then
+		ddl_code='\(10006\|36061\)'
+	fi
 	run_dm_ctl_with_retry $WORK_DIR "127.0.0.1:$MASTER_PORT" \
 		"query-status test" \
+		"\"ErrCode\": $ddl_code," 1 \
+		'"ErrScope": "downstream"' 1 \
 		"unsupported add column .* constraint UNIQUE KEY" 1
 
 	run_sql_source1 "insert into ${db}.${tb1} values(2,2);"
